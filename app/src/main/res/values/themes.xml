@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Iptv" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="colorAccent">@color/focus</item>
+    </style>
+</resources>

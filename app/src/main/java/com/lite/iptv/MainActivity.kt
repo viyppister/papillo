@@ -1,0 +1,112 @@
+package com.lite.iptv
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ListView
+import android.widget.RadioButton
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import java.util.concurrent.Executors
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var db: Db
+    private lateinit var list: ListView
+    private lateinit var status: TextView
+    private val io = Executors.newSingleThreadExecutor()
+    private var sources = listOf<Source>()
+    private var pickTarget: EditText? = null
+
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            pickTarget?.setText(uri.toString())
+        }
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        setContentView(R.layout.activity_main)
+        db = Db(this)
+        list = findViewById(R.id.list)
+        status = findViewById(R.id.status)
+        findViewById<Button>(R.id.btn_add).setOnClickListener { showAdd() }
+        list.setOnItemClickListener { _, _, pos, _ -> showActions(sources[pos]) }
+        refresh()
+    }
+
+    override fun onDestroy() { super.onDestroy(); io.shutdown() }
+
+    private fun refresh() {
+        sources = db.sources()
+        list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, sources.map { it.name })
+        if (sources.isEmpty()) status.text = "Aucune liste. Appuyez sur « Ajouter une liste »."
+    }
+
+    private fun showAdd() {
+        val v = layoutInflater.inflate(R.layout.dialog_add, null)
+        val name = v.findViewById<EditText>(R.id.et_name)
+        val url = v.findViewById<EditText>(R.id.et_url)
+        val user = v.findViewById<EditText>(R.id.et_user)
+        val pass = v.findViewById<EditText>(R.id.et_pass)
+        val file = v.findViewById<Button>(R.id.btn_file)
+        val xt = v.findViewById<RadioButton>(R.id.rb_xt)
+        v.findViewById<RadioButton>(R.id.rb_m3u).setOnCheckedChangeListener { _, on ->
+            val m3u = on
+            file.visibility = if (m3u) View.VISIBLE else View.GONE
+            user.visibility = if (m3u) View.GONE else View.VISIBLE
+            pass.visibility = if (m3u) View.GONE else View.VISIBLE
+            url.hint = if (m3u) "URL M3U (http://...)" else "Serveur (http://host:port)"
+        }
+        file.setOnClickListener {
+            pickTarget = url
+            try { picker.launch(arrayOf("*/*")) } catch (_: Exception) {
+                Toast.makeText(this, "Aucun gestionnaire de fichiers : utilisez une URL", Toast.LENGTH_LONG).show()
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Nouvelle liste")
+            .setView(v)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Ajouter") { _, _ ->
+                val u = url.text.toString().trim()
+                if (u.isEmpty()) return@setPositiveButton
+                val n = name.text.toString().trim().ifEmpty { "Liste ${sources.size + 1}" }
+                val type = if (xt.isChecked) 1 else 0
+                val id = db.addSource(n, type, u, user.text.toString().trim(), pass.text.toString().trim())
+                refresh()
+                import(sources.first { it.id == id })
+            }.show()
+    }
+
+    private fun showActions(s: Source) {
+        AlertDialog.Builder(this)
+            .setTitle(s.name)
+            .setItems(arrayOf("Ouvrir", "Actualiser", "Supprimer")) { _, w ->
+                when (w) {
+                    0 -> startActivity(Intent(this, ChannelsActivity::class.java).putExtra("sid", s.id))
+                    1 -> import(s)
+                    2 -> { db.deleteSource(s.id); refresh(); status.text = "Liste supprimée" }
+                }
+            }.show()
+    }
+
+    private fun import(s: Source) {
+        status.text = "Chargement de « ${s.name} »…"
+        io.execute {
+            try {
+                val n = Importer.load(this, db, s) { c -> runOnUiThread { status.text = "Chargement… $c" } }
+                runOnUiThread { status.text = "« ${s.name} » : $n entrées" }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Erreur : ${e.message}" }
+            }
+        }
+    }
+}

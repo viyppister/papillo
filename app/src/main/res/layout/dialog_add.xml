@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="16dp">
+
+    <EditText android:id="@+id/et_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="Nom" android:inputType="text" android:singleLine="true" />
+
+    <RadioGroup android:id="@+id/rg" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <RadioButton android:id="@+id/rb_m3u" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:checked="true" android:text="M3U" />
+        <RadioButton android:id="@+id/rb_xt" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Xtream" />
+    </RadioGroup>
+
+    <EditText android:id="@+id/et_url" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="URL (http://...)" android:inputType="textUri" android:singleLine="true" />
+
+    <Button android:id="@+id/btn_file" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Choisir un fichier M3U…" />
+
+    <EditText android:id="@+id/et_user" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="Utilisateur" android:inputType="text" android:singleLine="true" android:visibility="gone" />
+
+    <EditText android:id="@+id/et_pass" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="Mot de passe" android:inputType="text" android:singleLine="true" android:visibility="gone" />
+</LinearLayout>
