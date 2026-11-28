@@ -1,7 +1,12 @@
 package com.lite.iptv
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
@@ -14,32 +19,153 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import java.util.concurrent.Executors
 
 /**
- * Lecteur Media3 réglé pour 2 Go de RAM :
- *  - buffer plafonné à 12 Mo (au lieu de ~50 Mo par défaut)
- *  - décodage matériel MediaCodec (aucun décodeur logiciel embarqué)
- *  - libération complète du lecteur dès que l'écran n'est plus visible
+ * Lecteur plein écran sans boutons.
+ *  - Haut / CH+  : chaîne suivante      - Bas / CH-  : chaîne précédente
+ *  - 0-9         : numéro de chaîne (position dans la liste affichée), OK pour valider
+ *  - OK          : affiche le numéro et le nom de la chaîne
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
+    private lateinit var info: TextView
+    private lateinit var db: Db
+    private val io = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+
+    private var sid = 0L
+    private var group: String? = null
+    private var query = ""
+    private var pos = 0
+    private var total = 0
     private var url = ""
+    private var name = ""
     private var retries = 0
+    private var typed = ""
+
+    private val hideInfo = Runnable { info.visibility = View.GONE }
+    private val commit = Runnable { goToTyped() }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         setContentView(R.layout.activity_player)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = findViewById(R.id.player)
+        info = findViewById(R.id.info)
+        db = Db(this)
+
         url = intent.getStringExtra("url") ?: ""
+        name = intent.getStringExtra("name") ?: ""
+        sid = intent.getLongExtra("sid", 0)
+        group = intent.getStringExtra("group")
+        query = intent.getStringExtra("query") ?: ""
+        pos = intent.getIntExtra("pos", 0)
+
+        io.execute { total = db.count(sid, group, query) }
+        showInfo("${pos + 1}  $name")
     }
 
     override fun onStart() { super.onStart(); start() }
     override fun onStop() { super.onStop(); release() }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        ui.removeCallbacksAndMessages(null)
+        io.shutdown()
+    }
+
+    // ------------------------------------------------------------ Télécommande
+    override fun onKeyDown(keyCode: Int, e: KeyEvent): Boolean {
+        val digit = when (keyCode) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> keyCode - KeyEvent.KEYCODE_0
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> keyCode - KeyEvent.KEYCODE_NUMPAD_0
+            else -> -1
+        }
+        if (digit >= 0) {
+            if (e.repeatCount == 0) {
+                if (typed.length < 4) typed += digit
+                showInfo(typed)
+                ui.removeCallbacks(commit)
+                ui.postDelayed(commit, 2000)
+            }
+            return true
+        }
+        if (e.repeatCount == 0) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { zap(+1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { zap(-1); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (typed.isNotEmpty()) {
+                        ui.removeCallbacks(commit)
+                        goToTyped()
+                    } else {
+                        showInfo("${pos + 1}  $name")
+                    }
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, e)
+    }
+
+    private fun goToTyped() {
+        val n = typed.toIntOrNull()
+        typed = ""
+        if (n != null) goTo(n - 1, n.toString())
+    }
+
+    /** Chaîne suivante (+1) ou précédente (-1), avec retour au début/à la fin de la liste. */
+    private fun zap(delta: Int) {
+        io.execute {
+            if (total == 0) total = db.count(sid, group, query)
+            if (total == 0) return@execute
+            var np = pos + delta
+            if (np >= total) np = 0
+            if (np < 0) np = total - 1
+            load(np, null)
+        }
+    }
+
+    /** Aller à l'index (0-based) ; [label] = texte affiché si la chaîne n'existe pas. */
+    private fun goTo(index: Int, label: String) {
+        io.execute {
+            if (total == 0) total = db.count(sid, group, query)
+            if (index < 0 || index >= total) {
+                ui.post { showInfo("$label : introuvable") }
+            } else {
+                load(index, label)
+            }
+        }
+    }
+
+    private fun load(index: Int, @Suppress("UNUSED_PARAMETER") label: String?) {
+        val it = db.items(sid, group, query, 1, index).firstOrNull() ?: return
+        ui.post {
+            pos = index
+            url = it.url
+            name = it.name
+            retries = 0
+            player?.let { p ->
+                p.setMediaItem(MediaItem.fromUri(url))
+                p.prepare()
+                p.playWhenReady = true
+            }
+            showInfo("${pos + 1}  $name")
+        }
+    }
+
+    private fun showInfo(text: String) {
+        info.text = text
+        info.visibility = View.VISIBLE
+        ui.removeCallbacks(hideInfo)
+        ui.postDelayed(hideInfo, 3000)
+    }
+
+    // ------------------------------------------------------------------ Lecteur
     private fun start() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent("VLC/3.0.20 LibVLC/3.0.20")

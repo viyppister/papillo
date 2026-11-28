@@ -80,6 +80,17 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 1) {
     }
 
     @Synchronized
+    fun count(sid: Long, group: String?, q: String): Int {
+        val sb = StringBuilder("SELECT COUNT(*) FROM items WHERE sid=?")
+        val args = arrayListOf(sid.toString())
+        if (group != null) { sb.append(" AND grp=?"); args += group }
+        if (q.isNotEmpty()) { sb.append(" AND name LIKE ?"); args += "%$q%" }
+        readableDatabase.rawQuery(sb.toString(), args.toTypedArray()).use {
+            return if (it.moveToFirst()) it.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
     fun items(sid: Long, group: String?, q: String, limit: Int, offset: Int): List<Item> {
         val sb = StringBuilder("SELECT name,logo,url,grp FROM items WHERE sid=?")
         val args = arrayListOf(sid.toString())

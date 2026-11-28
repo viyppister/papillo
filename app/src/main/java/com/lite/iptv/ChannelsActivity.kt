@@ -48,7 +48,15 @@ class ChannelsActivity : AppCompatActivity() {
             val img = v.findViewById<ImageView>(R.id.logo)
             if (i.logo.isNotEmpty()) img.load(i.logo) { size(96) } else { img.dispose(); img.setImageDrawable(null) }
         }) { i ->
-            startActivity(Intent(this, PlayerActivity::class.java).putExtra("url", i.url).putExtra("name", i.name))
+            startActivity(
+                Intent(this, PlayerActivity::class.java)
+                    .putExtra("url", i.url)
+                    .putExtra("name", i.name)
+                    .putExtra("sid", sid)
+                    .putExtra("group", group)
+                    .putExtra("query", query)
+                    .putExtra("pos", itemsA.data.indexOfFirst { x -> x === i })
+            )
         }
 
         findViewById<RecyclerView>(R.id.groups).apply {
