@@ -79,37 +79,41 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------ Télécommande
-    override fun onKeyDown(keyCode: Int, e: KeyEvent): Boolean {
-        val digit = when (keyCode) {
-            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> keyCode - KeyEvent.KEYCODE_0
-            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> keyCode - KeyEvent.KEYCODE_NUMPAD_0
-            else -> -1
-        }
+    private fun digitOf(k: Int): Int = when (k) {
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> k - KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> k - KeyEvent.KEYCODE_NUMPAD_0
+        else -> -1
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val k = e.keyCode
+        val mine = digitOf(k) >= 0 || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN ||
+            k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN ||
+            k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (!mine) return super.dispatchKeyEvent(e)
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) onRemoteKey(k)
+        return true
+    }
+
+    private fun onRemoteKey(k: Int) {
+        val digit = digitOf(k)
         if (digit >= 0) {
-            if (e.repeatCount == 0) {
-                if (typed.length < 4) typed += digit
-                showInfo(typed)
+            if (typed.length < 4) typed += digit
+            showInfo(typed)
+            ui.removeCallbacks(commit)
+            ui.postDelayed(commit, 2000)
+            return
+        }
+        when (k) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> zap(+1)
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> zap(-1)
+            else -> if (typed.isNotEmpty()) {
                 ui.removeCallbacks(commit)
-                ui.postDelayed(commit, 2000)
-            }
-            return true
-        }
-        if (e.repeatCount == 0) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { zap(+1); return true }
-                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { zap(-1); return true }
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    if (typed.isNotEmpty()) {
-                        ui.removeCallbacks(commit)
-                        goToTyped()
-                    } else {
-                        showInfo("${pos + 1}  $name")
-                    }
-                    return true
-                }
+                goToTyped()
+            } else {
+                showInfo("${pos + 1}  $name")
             }
         }
-        return super.onKeyDown(keyCode, e)
     }
 
     private fun goToTyped() {
@@ -122,7 +126,10 @@ class PlayerActivity : AppCompatActivity() {
     private fun zap(delta: Int) {
         io.execute {
             if (total == 0) total = db.count(sid, group, query)
-            if (total == 0) return@execute
+            if (total == 0) {
+                ui.post { showInfo("Zapping indisponible (liste vide)") }
+                return@execute
+            }
             var np = pos + delta
             if (np >= total) np = 0
             if (np < 0) np = total - 1
