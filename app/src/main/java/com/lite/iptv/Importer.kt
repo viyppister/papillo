@@ -55,7 +55,7 @@ object Importer {
         var n = 0
         val buf = ArrayList<Item>(BATCH)
         var name = ""; var logo = ""; var grp = none
-        open(ctx, s.url).bufferedReader(Charsets.UTF_8, 32768).use { r ->
+        java.io.BufferedReader(java.io.InputStreamReader(open(ctx, s.url), Charsets.UTF_8), 32768).use { r ->
             var l = r.readLine()
             while (l != null) {
                 l = l.trim()

@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
                 val type = if (xt.isChecked) 1 else 0
                 val id = db.addSource(n, type, u, user.text.toString().trim(), pass.text.toString().trim())
                 refresh()
-                import(sources.first { it.id == id })
+                importSource(sources.first { it.id == id })
             }.show()
     }
 
@@ -92,13 +92,13 @@ class MainActivity : AppCompatActivity() {
             .setItems(arrayOf("Ouvrir", "Actualiser", "Supprimer")) { _, w ->
                 when (w) {
                     0 -> startActivity(Intent(this, ChannelsActivity::class.java).putExtra("sid", s.id))
-                    1 -> import(s)
+                    1 -> importSource(s)
                     2 -> { db.deleteSource(s.id); refresh(); status.text = "Liste supprimée" }
                 }
             }.show()
     }
 
-    private fun import(s: Source) {
+    private fun importSource(s: Source) {
         status.text = "Chargement de « ${s.name} »…"
         io.execute {
             try {
