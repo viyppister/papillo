@@ -35,7 +35,6 @@ object Epg {
         .build()
 
     // -------------------------------------------------------------- Normalisation
-    private val brackets = Regex("\\[[^\\]]*]|\\([^)]*\\)|\\{[^}]*}|\\|[^|]*\\|")
     private val marks = Regex("\\p{Mn}+")
     private val nonAlnum = Regex("[^a-z0-9]+")
     private val suffix = Regex("(fhd|uhd|hd)$")
@@ -45,11 +44,23 @@ object Epg {
         "fps", "fullhd", "ultrahd", "hdtv"
     )
 
+    private fun stripBrackets(s: String): String {
+        val sb = StringBuilder(s.length)
+        var depth = 0
+        for (c in s) {
+            if (c == '[' || c == '(' || c == '{') { depth++; sb.append(' ') }
+            else if ((c == ']' || c == ')' || c == '}') && depth > 0) depth--
+            else if (c == '|') sb.append(' ')
+            else if (depth == 0) sb.append(c)
+        }
+        return sb.toString()
+    }
+
     /** "FR: BEIN SPORTS 1 ᴴᴰ [4K]" et "beIN SPORTS 1" -> "beinsport1". */
     fun norm(raw: String): String {
         var s = Normalizer.normalize(raw, Normalizer.Form.NFKD).lowercase()
         s = s.replace("+", "plus")
-        s = brackets.replace(s, " ")
+        s = stripBrackets(s)
         s = marks.replace(s, "")
         s = nonAlnum.replace(s, " ")
         val sb = StringBuilder()

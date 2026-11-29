@@ -7,6 +7,15 @@ import coil.memory.MemoryCache
 
 /** Cache d'images volontairement petit (8 % de la RAM app) + RGB_565 = moitié moins de mémoire. */
 class App : Application(), ImageLoaderFactory {
+    override fun onCreate() {
+        super.onCreate()
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { java.io.File(filesDir, "crash.txt").writeText(android.util.Log.getStackTraceString(e)) } catch (_: Throwable) {}
+            prev?.uncaughtException(t, e)
+        }
+    }
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.08).build() }
         .allowRgb565(true)

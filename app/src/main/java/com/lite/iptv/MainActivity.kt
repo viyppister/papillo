@@ -33,6 +33,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        val crash = java.io.File(filesDir, "crash.txt")
+        if (crash.exists()) {
+            val tv = TextView(this)
+            tv.text = "Dernier plantage (photographiez cet ecran) :\n\n" + crash.readText().take(2500)
+            tv.textSize = 12f
+            tv.setPadding(24, 24, 24, 24)
+            setContentView(android.widget.ScrollView(this).apply { addView(tv) })
+            crash.delete()
+            return
+        }
         setContentView(R.layout.activity_main)
         db = Db(this)
         list = findViewById(R.id.list)
@@ -43,8 +53,8 @@ class MainActivity : AppCompatActivity() {
 
         val epgStatus = findViewById<TextView>(R.id.epg_status)
         val say: (String) -> Unit = { m -> runOnUiThread { epgStatus.text = m } }
-        findViewById<Button>(R.id.btn_epg).setOnClickListener { Epg.update(this, true, say) }
-        Epg.updateIfNeeded(this, say)
+        findViewById<Button>(R.id.btn_epg).setOnClickListener { try { Epg.update(this, true, say) } catch (t: Throwable) { epgStatus.text = "EPG indisponible" } }
+        try { Epg.updateIfNeeded(this, say) } catch (t: Throwable) { epgStatus.text = "EPG indisponible" }
     }
 
     override fun onDestroy() { super.onDestroy(); io.shutdown() }
