@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -20,6 +21,10 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
+import coil.load
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,6 +35,8 @@ import java.util.concurrent.Executors
  *  - Haut / CH+ : chaîne suivante      - Bas / CH- : chaîne précédente
  *  - 0-9        : numéro de chaîne (position dans la liste affichée), OK pour valider
  *  - OK         : affiche les bandeaux (numéro/nom en haut, EPG en bas)
+ *  - Gauche     : panneau des chaînes (haut/bas + OK ; gauche/droite = groupe ; appui long = favori ; Retour = fermer)
+ *  - MENU / Rouge : ajoute ou retire la chaîne des favoris
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
@@ -41,6 +48,10 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var epgNow: TextView
     private lateinit var epgNext: TextView
     private lateinit var pb: ProgressBar
+    private lateinit var panel: View
+    private lateinit var panelTitle: TextView
+    private lateinit var panelList: RecyclerView
+    private lateinit var panelA: Adapter<Pair<Int, Item>>
     private lateinit var db: Db
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
@@ -54,14 +65,27 @@ class PlayerActivity : AppCompatActivity() {
     private var url = ""
     private var name = ""
     private var tvg = ""
+    private var curLogo = ""
     private var retries = 0
     private var typed = ""
+    private var solo = false
+
+    // panneau
+    private val all = "★ Tout"
+    private var pGroups: List<String> = emptyList()
+    private var pGroupIdx = 0
+    private var pGroup: String? = null
+    private var pQuery = ""
+    private var pEnd = false
+    private var pLoading = false
+    @Volatile private var favs = HashSet<String>()
 
     private val hideInfo = Runnable {
         info.visibility = View.GONE
         bar.visibility = View.GONE
     }
     private val commit = Runnable { goToTyped() }
+    private val autoClose = Runnable { closePanel() }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -73,17 +97,47 @@ class PlayerActivity : AppCompatActivity() {
         epgNow = findViewById(R.id.epg_now)
         epgNext = findViewById(R.id.epg_next)
         pb = findViewById(R.id.epg_pb)
+        panel = findViewById(R.id.panel)
+        panelTitle = findViewById(R.id.panel_title)
+        panelList = findViewById(R.id.panel_list)
         db = Db(this)
 
         url = intent.getStringExtra("url") ?: ""
         name = intent.getStringExtra("name") ?: ""
         tvg = intent.getStringExtra("tvg") ?: ""
+        curLogo = intent.getStringExtra("logo") ?: ""
         sid = intent.getLongExtra("sid", 0)
         group = intent.getStringExtra("group")
         query = intent.getStringExtra("query") ?: ""
         pos = intent.getIntExtra("pos", 0)
+        solo = pos < 0
 
-        io.execute { total = db.count(sid, group, query) }
+        panelA = Adapter<Pair<Int, Item>>(R.layout.row_item, { v, d ->
+            val idx = d.first
+            val row = d.second
+            v.findViewById<TextView>(R.id.name).text =
+                "${idx + 1}  " + (if (row.url in favs) "★ " else "") + row.name
+            val img = v.findViewById<ImageView>(R.id.logo)
+            if (row.logo.isNotEmpty()) img.load(row.logo) { size(96) } else { img.dispose(); img.setImageDrawable(null) }
+        }, { d -> toggleFavItem(d.second) }) { d -> selectFromPanel(d.first, d.second) }
+
+        panelList.layoutManager = LinearLayoutManager(this)
+        panelList.adapter = panelA
+        panelList.setHasFixedSize(true)
+        panelList.itemAnimator = null
+        panelList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                if (!rv.canScrollVertically(1)) morePanel()
+            }
+        })
+
+        if (!solo) {
+            io.execute {
+                total = db.count(sid, group, query)
+                favs = db.favUrls(sid)
+            }
+            saveLast()
+        }
         refreshBanner()
     }
 
@@ -105,16 +159,43 @@ class PlayerActivity : AppCompatActivity() {
 
     /** Intercepte les touches AVANT toutes les vues (le lecteur ne peut plus les absorber). */
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (panel.visibility == View.VISIBLE) return panelKey(e)
         val k = e.keyCode
         val mine = digitOf(k) >= 0 || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN ||
+            k == KeyEvent.KEYCODE_DPAD_LEFT ||
             k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN ||
-            k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER
+            k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            k == KeyEvent.KEYCODE_MENU || k == KeyEvent.KEYCODE_PROG_RED
         if (!mine) return super.dispatchKeyEvent(e)
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) onRemoteKey(k)
         return true
     }
 
+    /** Panneau ouvert : Retour = fermer, gauche/droite = groupe, le reste est géré par la liste. */
+    private fun panelKey(e: KeyEvent): Boolean {
+        val k = e.keyCode
+        ui.removeCallbacks(autoClose)
+        ui.postDelayed(autoClose, 10000)
+        when (k) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                if (e.action == KeyEvent.ACTION_UP) closePanel()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                    changeGroup(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
     private fun onRemoteKey(k: Int) {
+        if (solo) {
+            if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) showInfo(name)
+            return
+        }
         val digit = digitOf(k)
         if (digit >= 0) {
             if (typed.length < 4) typed += digit
@@ -126,6 +207,8 @@ class PlayerActivity : AppCompatActivity() {
         when (k) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> zap(+1)
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> zap(-1)
+            KeyEvent.KEYCODE_DPAD_LEFT -> openPanel()
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_PROG_RED -> toggleFavItem(Item(name, curLogo, url, group ?: "", tvg))
             else -> if (typed.isNotEmpty()) {
                 ui.removeCallbacks(commit)
                 goToTyped()
@@ -170,19 +253,130 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun load(index: Int) {
         val item = db.items(sid, group, query, 1, index).firstOrNull() ?: return
-        ui.post {
-            pos = index
-            url = item.url
-            name = item.name
-            tvg = item.tvg
-            retries = 0
-            player?.let { p ->
-                p.setMediaItem(MediaItem.fromUri(url))
-                p.prepare()
-                p.playWhenReady = true
-            }
-            refreshBanner()
+        ui.post { playItem(item, index) }
+    }
+
+    private fun playItem(item: Item, index: Int) {
+        pos = index
+        url = item.url
+        name = item.name
+        tvg = item.tvg
+        curLogo = item.logo
+        retries = 0
+        player?.let { p ->
+            p.setMediaItem(MediaItem.fromUri(url))
+            p.prepare()
+            p.playWhenReady = true
         }
+        saveLast()
+        refreshBanner()
+    }
+
+    /** Mémorise la chaîne pour la reprise automatique au prochain lancement. */
+    private fun saveLast() {
+        if (solo) return
+        getSharedPreferences("last", MODE_PRIVATE).edit()
+            .putLong("sid", sid)
+            .putString("group", group)
+            .putString("query", query)
+            .putInt("pos", pos)
+            .putString("url", url)
+            .putString("name", name)
+            .putString("tvg", tvg)
+            .putString("logo", curLogo)
+            .apply()
+    }
+
+    // ---------------------------------------------------------- Favoris
+    private fun toggleFavItem(item: Item) {
+        io.execute {
+            val now = db.toggleFav(sid, item)
+            favs = db.favUrls(sid)
+            ui.post {
+                showInfo(if (now) "★ Ajoutée aux favoris" else "Retirée des favoris")
+                panelA.notifyDataSetChanged()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- Panneau gauche
+    private fun openPanel() {
+        ui.removeCallbacks(hideInfo)
+        info.visibility = View.GONE
+        bar.visibility = View.GONE
+        panel.visibility = View.VISIBLE
+        ui.removeCallbacks(autoClose)
+        ui.postDelayed(autoClose, 10000)
+        io.execute {
+            if (pGroups.isEmpty()) pGroups = listOf(all, Db.FAV) + db.groups(sid)
+            val g = group
+            val q = query
+            ui.post {
+                pGroupIdx = pGroups.indexOf(g ?: all).coerceAtLeast(0)
+                loadPanel(g, q, pos)
+            }
+        }
+    }
+
+    private fun closePanel() {
+        ui.removeCallbacks(autoClose)
+        panel.visibility = View.GONE
+    }
+
+    private fun changeGroup(d: Int) {
+        if (pGroups.isEmpty()) return
+        pGroupIdx = (pGroupIdx + d + pGroups.size) % pGroups.size
+        val label = pGroups[pGroupIdx]
+        loadPanel(if (label == all) null else label, "", 0)
+    }
+
+    private fun loadPanel(g: String?, q: String, focusIdx: Int) {
+        pGroup = g
+        pQuery = q
+        pLoading = true
+        pEnd = false
+        panelTitle.text = "◀  " + (g ?: "Toutes les chaînes") + "  ▶"
+        val n = maxOf(focusIdx + 120, 150)
+        io.execute {
+            val l = db.items(sid, g, q, n, 0)
+            ui.post {
+                if (g == pGroup && q == pQuery) {
+                    panelA.set(l.mapIndexed { i, row -> Pair(i, row) })
+                    pEnd = l.size < n
+                    val idx = if (focusIdx < l.size) focusIdx else 0
+                    (panelList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, 120)
+                    panelList.postDelayed({ panelList.findViewHolderForAdapterPosition(idx)?.itemView?.requestFocus() }, 150)
+                }
+                pLoading = false
+            }
+        }
+    }
+
+    private fun morePanel() {
+        if (pLoading || pEnd) return
+        pLoading = true
+        val g = pGroup
+        val q = pQuery
+        val off = panelA.data.size
+        io.execute {
+            val l = db.items(sid, g, q, 200, off)
+            ui.post {
+                if (g == pGroup && q == pQuery) {
+                    panelA.add(l.mapIndexed { i, row -> Pair(off + i, row) })
+                    if (l.size < 200) pEnd = true
+                }
+                pLoading = false
+            }
+        }
+    }
+
+    private fun selectFromPanel(idx: Int, item: Item) {
+        group = pGroup
+        query = pQuery
+        total = 0
+        io.execute { total = db.count(sid, group, query) }
+        closePanel()
+        playItem(item, idx)
     }
 
     // --------------------------------------------------------------- Bandeaux
@@ -197,6 +391,10 @@ class PlayerActivity : AppCompatActivity() {
 
     /** Bandeau haut (numéro + nom) immédiat, puis bandeau EPG dès que la base répond. */
     private fun refreshBanner() {
+        if (solo) {
+            showInfo(name)
+            return
+        }
         val p = pos
         val nm = name
         val tv = tvg
@@ -205,7 +403,7 @@ class PlayerActivity : AppCompatActivity() {
             val ch = db.epgResolve(tv, nm)
             val now = System.currentTimeMillis() / 1000
             val progs = if (ch != null) db.epgNowNext(ch, now) else emptyList()
-            ui.post { if (p == pos) showEpg(progs, ch != null, now) }
+            ui.post { if (p == pos && panel.visibility != View.VISIBLE) showEpg(progs, ch != null, now) }
         }
     }
 
@@ -245,7 +443,7 @@ class PlayerActivity : AppCompatActivity() {
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
 
-        val load = DefaultLoadControl.Builder()
+        val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(10000, 25000, 2000, 4000)
             .setTargetBufferBytes(12 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
@@ -255,7 +453,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val p = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
-            .setLoadControl(load)
+            .setLoadControl(loadControl)
             .build()
 
         p.addListener(object : Player.Listener {

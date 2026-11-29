@@ -22,13 +22,25 @@
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:paddingBottom="8dp" android:textSize="14sp" />
 
-    <Button
-        android:id="@+id/btn_add"
-        android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Ajouter une liste" />
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal">
 
-    <Button
-        android:id="@+id/btn_epg"
-        android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Actualiser EPG" />
+        <Button
+            android:id="@+id/btn_add"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Ajouter une liste" />
+
+        <Button
+            android:id="@+id/btn_epg"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:text="Actualiser EPG" />
+
+        <Button
+            android:id="@+id/btn_auto"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:text="Reprise auto" />
+    </LinearLayout>
 </LinearLayout>

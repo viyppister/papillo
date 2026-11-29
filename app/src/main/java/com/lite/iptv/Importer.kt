@@ -13,6 +13,8 @@ import java.io.InputStreamReader
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+class Ep(val title: String, val url: String)
+
 /**
  * Import en STREAMING : le fichier M3U / la réponse JSON n'est jamais chargé entièrement
  * en mémoire. Les entrées sont insérées en base par lots de 500.
@@ -83,13 +85,21 @@ object Importer {
     // -------------------------------------------------------------- Xtream
     private fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
 
+    private fun apiOf(s: Source): String {
+        val base = s.url.trim().trimEnd('/')
+        return "$base/player_api.php?username=${enc(s.user)}&password=${enc(s.pass)}&action="
+    }
+
     private fun xtream(ctx: Context, db: Db, s: Source, progress: (Int) -> Unit): Int {
         val base = s.url.trim().trimEnd('/')
-        val api = "$base/player_api.php?username=${enc(s.user)}&password=${enc(s.pass)}&action="
+        val api = apiOf(s)
         var n = xtreamPart(ctx, db, s, base, api, "get_live_categories", "get_live_streams", "live", "", 0, progress)
         try {
             n = xtreamPart(ctx, db, s, base, api, "get_vod_categories", "get_vod_streams", "movie", "Film | ", n, progress)
         } catch (_: Exception) { /* VOD non disponible : on ignore */ }
+        try {
+            n = xtreamSeries(ctx, db, s, api, n, progress)
+        } catch (_: Exception) { /* séries non disponibles : on ignore */ }
         return n
     }
 
@@ -118,6 +128,95 @@ object Importer {
         }
         if (buf.isNotEmpty()) db.insert(s.id, buf)
         return n
+    }
+
+    /** Liste des séries (les épisodes sont chargés à la demande). url = "series://ID". */
+    private fun xtreamSeries(ctx: Context, db: Db, s: Source, api: String, start: Int, progress: (Int) -> Unit): Int {
+        val cats = HashMap<String, String>()
+        readArray(open(ctx, api + "get_series_categories"), setOf("category_id", "category_name")) {
+            cats[it["category_id"] ?: ""] = it["category_name"] ?: ""
+        }
+        var n = start
+        val buf = ArrayList<Item>(BATCH)
+        readArray(open(ctx, api + "get_series"), setOf("name", "series_id", "category_id", "cover")) { m ->
+            val id = m["series_id"] ?: return@readArray
+            val g = "Série | " + (cats[m["category_id"] ?: ""] ?: "Autres")
+            buf.add(Item(m["name"] ?: id, m["cover"] ?: "", "series://$id", g, ""))
+            n++
+            if (buf.size >= BATCH) { db.insert(s.id, buf); buf.clear(); progress(n) }
+        }
+        if (buf.isNotEmpty()) db.insert(s.id, buf)
+        return n
+    }
+
+    /** Épisodes d'une série Xtream (appelé à l'ouverture d'une série). */
+    fun episodes(ctx: Context, s: Source, seriesId: String): List<Ep> {
+        val base = s.url.trim().trimEnd('/')
+        val out = ArrayList<Ep>()
+        JsonReader(InputStreamReader(open(ctx, apiOf(s) + "get_series_info&series_id=" + enc(seriesId)), Charsets.UTF_8).buffered(32768)).use { r ->
+            if (r.peek() != JsonToken.BEGIN_OBJECT) return out
+            r.beginObject()
+            while (r.hasNext()) {
+                if (r.nextName() == "episodes") readEpisodes(r, base, s, out) else r.skipValue()
+            }
+            r.endObject()
+        }
+        return out
+    }
+
+    private fun readEpisodes(r: JsonReader, base: String, s: Source, out: ArrayList<Ep>) {
+        when (r.peek()) {
+            JsonToken.BEGIN_OBJECT -> {
+                r.beginObject()
+                while (r.hasNext()) {
+                    val k = r.nextName()
+                    readSeason(r, k, base, s, out)
+                }
+                r.endObject()
+            }
+            JsonToken.BEGIN_ARRAY -> {
+                r.beginArray()
+                var i = 1
+                while (r.hasNext()) {
+                    readSeason(r, i.toString(), base, s, out)
+                    i++
+                }
+                r.endArray()
+            }
+            else -> r.skipValue()
+        }
+    }
+
+    private fun readSeason(r: JsonReader, key: String, base: String, s: Source, out: ArrayList<Ep>) {
+        if (r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); return }
+        r.beginArray()
+        while (r.hasNext()) {
+            if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
+            var id = ""; var title = ""; var ext = "mp4"; var num = ""; var season = ""
+            r.beginObject()
+            while (r.hasNext()) {
+                val k = r.nextName()
+                val t = r.peek()
+                if (t == JsonToken.STRING || t == JsonToken.NUMBER) {
+                    when (k) {
+                        "id" -> id = r.nextString()
+                        "title" -> title = r.nextString()
+                        "container_extension" -> ext = r.nextString()
+                        "episode_num" -> num = r.nextString()
+                        "season" -> season = r.nextString()
+                        else -> r.skipValue()
+                    }
+                } else {
+                    r.skipValue()
+                }
+            }
+            r.endObject()
+            if (id.isNotEmpty()) {
+                val sn = if (season.isEmpty()) key else season
+                out.add(Ep("S$sn E$num  $title", "$base/series/${s.user}/${s.pass}/$id.$ext"))
+            }
+        }
+        r.endArray()
     }
 
     /** Lit un tableau JSON d'objets en streaming, en ne gardant que les clés utiles. */

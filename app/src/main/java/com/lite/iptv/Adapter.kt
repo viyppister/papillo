@@ -5,10 +5,11 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 
-/** Adaptateur générique minimaliste (une seule classe pour groupes et chaînes). */
+/** Adaptateur générique minimaliste (groupes, chaînes, panneau de lecture). */
 class Adapter<T>(
     private val layout: Int,
     private val bind: (View, T) -> Unit,
+    private val longClick: ((T) -> Unit)? = null,
     private val click: (T) -> Unit
 ) : RecyclerView.Adapter<Adapter.VH>() {
 
@@ -22,6 +23,8 @@ class Adapter<T>(
         val d = data[i]
         bind(h.itemView, d)
         h.itemView.setOnClickListener { click(d) }
+        val lc = longClick
+        if (lc != null) h.itemView.setOnLongClickListener { lc(d); true } else h.itemView.setOnLongClickListener(null)
     }
 
     fun set(l: List<T>) { data.clear(); data.addAll(l); notifyDataSetChanged() }

@@ -1,6 +1,7 @@
 package com.lite.iptv
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
@@ -53,11 +54,41 @@ class MainActivity : AppCompatActivity() {
 
         val epgStatus = findViewById<TextView>(R.id.epg_status)
         val say: (String) -> Unit = { m -> runOnUiThread { epgStatus.text = m } }
-        findViewById<Button>(R.id.btn_epg).setOnClickListener { try { Epg.update(this, true, say) } catch (t: Throwable) { epgStatus.text = "EPG indisponible" } }
+        findViewById<Button>(R.id.btn_epg).setOnClickListener {
+            try { Epg.update(this, true, say) } catch (t: Throwable) { epgStatus.text = "EPG indisponible" }
+        }
         try { Epg.updateIfNeeded(this, say) } catch (t: Throwable) { epgStatus.text = "EPG indisponible" }
+
+        // Reprise automatique de la dernière chaîne
+        val prefs = getSharedPreferences("last", MODE_PRIVATE)
+        val auto = findViewById<Button>(R.id.btn_auto)
+        fun label() { auto.text = "Reprise auto : " + (if (prefs.getBoolean("auto", true)) "OUI" else "NON") }
+        label()
+        auto.setOnClickListener {
+            prefs.edit().putBoolean("auto", !prefs.getBoolean("auto", true)).apply()
+            label()
+        }
+        if (b == null && prefs.getBoolean("auto", true)) resume(prefs)
     }
 
     override fun onDestroy() { super.onDestroy(); io.shutdown() }
+
+    private fun resume(p: SharedPreferences) {
+        val url = p.getString("url", null) ?: return
+        val sid = p.getLong("sid", 0)
+        if (sources.none { it.id == sid }) return
+        startActivity(
+            Intent(this, PlayerActivity::class.java)
+                .putExtra("url", url)
+                .putExtra("name", p.getString("name", "") ?: "")
+                .putExtra("tvg", p.getString("tvg", "") ?: "")
+                .putExtra("logo", p.getString("logo", "") ?: "")
+                .putExtra("sid", sid)
+                .putExtra("group", p.getString("group", null))
+                .putExtra("query", p.getString("query", "") ?: "")
+                .putExtra("pos", p.getInt("pos", 0))
+        )
+    }
 
     private fun refresh() {
         sources = db.sources()
@@ -74,11 +105,10 @@ class MainActivity : AppCompatActivity() {
         val file = v.findViewById<Button>(R.id.btn_file)
         val xt = v.findViewById<RadioButton>(R.id.rb_xt)
         v.findViewById<RadioButton>(R.id.rb_m3u).setOnCheckedChangeListener { _, on ->
-            val m3u = on
-            file.visibility = if (m3u) View.VISIBLE else View.GONE
-            user.visibility = if (m3u) View.GONE else View.VISIBLE
-            pass.visibility = if (m3u) View.GONE else View.VISIBLE
-            url.hint = if (m3u) "URL M3U (http://...)" else "Serveur (http://host:port)"
+            file.visibility = if (on) View.VISIBLE else View.GONE
+            user.visibility = if (on) View.GONE else View.VISIBLE
+            pass.visibility = if (on) View.GONE else View.VISIBLE
+            url.hint = if (on) "URL M3U (http://...)" else "Serveur (http://host:port)"
         }
         file.setOnClickListener {
             pickTarget = url

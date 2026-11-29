@@ -10,10 +10,15 @@ data class Item(val name: String, val logo: String, val url: String, val group: 
 class Prog(val ch: String, val start: Long, val stop: Long, val title: String)
 
 /**
- * Chaînes et EPG stockés dans SQLite (disque) : la RAM reste constante.
+ * Chaînes, favoris et EPG stockés dans SQLite (disque) : la RAM reste constante.
  * Mode WAL activé : la lecture reste fluide pendant l'import de l'EPG.
  */
-class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
+class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 3) {
+
+    companion object {
+        /** Nom du groupe virtuel des favoris. */
+        const val FAV = "★ Favoris"
+    }
 
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -22,6 +27,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
         d.execSQL("CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT,sid INTEGER,grp TEXT,name TEXT,logo TEXT,url TEXT,tvg TEXT DEFAULT '')")
         d.execSQL("CREATE INDEX idx_items ON items(sid,grp)")
         createEpg(d)
+        createFav(d)
     }
 
     private fun createEpg(d: SQLiteDatabase) {
@@ -31,11 +37,17 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
         d.execSQL("CREATE INDEX IF NOT EXISTS idx_epg_ch ON epg_ch(norm)")
     }
 
+    private fun createFav(d: SQLiteDatabase) {
+        d.execSQL("CREATE TABLE IF NOT EXISTS favs(id INTEGER PRIMARY KEY AUTOINCREMENT,sid INTEGER,grp TEXT,name TEXT,logo TEXT,url TEXT,tvg TEXT)")
+        d.execSQL("CREATE INDEX IF NOT EXISTS idx_favs ON favs(sid,url)")
+    }
+
     override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) {
             try { d.execSQL("ALTER TABLE items ADD COLUMN tvg TEXT DEFAULT ''") } catch (_: Exception) {}
             createEpg(d)
         }
+        if (o < 3) createFav(d)
     }
 
     // ------------------------------------------------------------ Sources / chaînes
@@ -49,6 +61,9 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
     }
 
     @Synchronized
+    fun source(id: Long): Source? = sources().firstOrNull { it.id == id }
+
+    @Synchronized
     fun addSource(name: String, type: Int, url: String, user: String, pass: String): Long =
         writableDatabase.insert("sources", null, ContentValues().apply {
             put("name", name); put("type", type); put("url", url); put("user", user); put("pass", pass)
@@ -58,6 +73,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
     fun deleteSource(id: Long) {
         val d = writableDatabase
         d.delete("items", "sid=?", arrayOf(id.toString()))
+        d.delete("favs", "sid=?", arrayOf(id.toString()))
         d.delete("sources", "id=?", arrayOf(id.toString()))
     }
 
@@ -99,9 +115,10 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
 
     @Synchronized
     fun count(sid: Long, group: String?, q: String): Int {
-        val sb = StringBuilder("SELECT COUNT(*) FROM items WHERE sid=?")
+        val fav = group == FAV
+        val sb = StringBuilder("SELECT COUNT(*) FROM ${if (fav) "favs" else "items"} WHERE sid=?")
         val args = arrayListOf(sid.toString())
-        if (group != null) { sb.append(" AND grp=?"); args += group }
+        if (group != null && !fav) { sb.append(" AND grp=?"); args += group }
         if (q.isNotEmpty()) { sb.append(" AND name LIKE ?"); args += "%$q%" }
         readableDatabase.rawQuery(sb.toString(), args.toTypedArray()).use {
             return if (it.moveToFirst()) it.getInt(0) else 0
@@ -110,12 +127,13 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
 
     @Synchronized
     fun items(sid: Long, group: String?, q: String, limit: Int, offset: Int): List<Item> {
-        val sb = StringBuilder("SELECT name,logo,url,grp,tvg FROM items WHERE sid=?")
+        val fav = group == FAV
+        val sb = StringBuilder("SELECT name,logo,url,grp,tvg FROM ${if (fav) "favs" else "items"} WHERE sid=?")
         val args = arrayListOf(sid.toString())
-        if (group != null) { sb.append(" AND grp=?"); args += group }
+        if (group != null && !fav) { sb.append(" AND grp=?"); args += group }
         if (q.isNotEmpty()) { sb.append(" AND name LIKE ?"); args += "%$q%" }
         sb.append(" ORDER BY id LIMIT $limit OFFSET $offset")
-        val r = ArrayList<Item>(limit)
+        val r = ArrayList<Item>(minOf(limit, 1000))
         readableDatabase.rawQuery(sb.toString(), args.toTypedArray()).use {
             while (it.moveToNext()) r += Item(
                 it.getString(0) ?: "", it.getString(1) ?: "", it.getString(2) ?: "",
@@ -123,6 +141,29 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
             )
         }
         return r
+    }
+
+    // --------------------------------------------------------------------- Favoris
+    @Synchronized
+    fun favUrls(sid: Long): HashSet<String> {
+        val r = HashSet<String>()
+        readableDatabase.rawQuery("SELECT url FROM favs WHERE sid=?", arrayOf(sid.toString())).use {
+            while (it.moveToNext()) r.add(it.getString(0) ?: "")
+        }
+        return r
+    }
+
+    /** Ajoute ou retire des favoris. Retourne true si la chaîne est maintenant en favoris. */
+    @Synchronized
+    fun toggleFav(sid: Long, i: Item): Boolean {
+        val d = writableDatabase
+        val n = d.delete("favs", "sid=? AND url=?", arrayOf(sid.toString(), i.url))
+        if (n > 0) return false
+        d.insert("favs", null, ContentValues().apply {
+            put("sid", sid); put("grp", i.group); put("name", i.name)
+            put("logo", i.logo); put("url", i.url); put("tvg", i.tvg)
+        })
+        return true
     }
 
     // ------------------------------------------------------------------------ EPG
@@ -174,13 +215,11 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
         }
     }
 
-    /** Supprime les anciennes générations une fois la nouvelle importée (l'ancien EPG reste utilisable pendant l'import). */
     @Synchronized
     fun epgPurge(gen: Long) {
         writableDatabase.delete("epg", "gen<>?", arrayOf(gen.toString()))
     }
 
-    /** Programme en cours + suivant (ou les 2 prochains si rien n'est en cours). */
     @Synchronized
     fun epgNowNext(ch: String, now: Long): List<Prog> {
         val r = ArrayList<Prog>(2)
@@ -193,7 +232,6 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
         return r
     }
 
-    /** Trouve l'identifiant XMLTV d'une chaîne : tvg-id d'abord, puis nom normalisé (exact, puis approchant). */
     @Synchronized
     fun epgResolve(tvg: String, name: String): String? {
         val d = readableDatabase
