@@ -16,13 +16,22 @@ android {
         resourceConfigurations += listOf("fr", "en")
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("keystore/release.jks")
+            storePassword = "iptvlite"
+            keyAlias = "iptvlite"
+            keyPassword = "iptvlite"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // APK installable directement (signé avec la clé debug)
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
