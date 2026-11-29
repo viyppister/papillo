@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         sources = db.sources()
-        list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, sources.map { it.name })
+        list.adapter = ArrayAdapter(this, R.layout.row_source, sources.map { it.name })
         if (sources.isEmpty()) status.text = "Aucune liste. Appuyez sur « Ajouter une liste »."
     }
 

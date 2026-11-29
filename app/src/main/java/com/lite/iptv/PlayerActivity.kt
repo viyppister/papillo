@@ -118,7 +118,7 @@ class PlayerActivity : AppCompatActivity() {
             v.findViewById<TextView>(R.id.name).text =
                 "${idx + 1}  " + (if (row.url in favs) "★ " else "") + row.name
             val img = v.findViewById<ImageView>(R.id.logo)
-            if (row.logo.isNotEmpty()) img.load(row.logo) { size(96) } else { img.dispose(); img.setImageDrawable(null) }
+            if (row.logo.isNotEmpty()) img.load(row.logo) { size(96); placeholder(R.drawable.ic_placeholder); error(R.drawable.ic_placeholder) } else { img.dispose(); img.setImageResource(R.drawable.ic_placeholder) }
         }, { d -> toggleFavItem(d.second) }) { d -> selectFromPanel(d.first, d.second) }
 
         panelList.layoutManager = LinearLayoutManager(this)

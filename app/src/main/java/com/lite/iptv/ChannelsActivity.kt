@@ -52,7 +52,7 @@ class ChannelsActivity : AppCompatActivity() {
         itemsA = Adapter(R.layout.row_item, { v, i ->
             v.findViewById<TextView>(R.id.name).text = if (i.url in favs) "★ ${i.name}" else i.name
             val img = v.findViewById<ImageView>(R.id.logo)
-            if (i.logo.isNotEmpty()) img.load(i.logo) { size(96) } else { img.dispose(); img.setImageDrawable(null) }
+            if (i.logo.isNotEmpty()) img.load(i.logo) { size(96); placeholder(R.drawable.ic_placeholder); error(R.drawable.ic_placeholder) } else { img.dispose(); img.setImageResource(R.drawable.ic_placeholder) }
         }, { i -> toggleFav(i) }) { i -> open(i) }
 
         findViewById<RecyclerView>(R.id.groups).apply {
