@@ -54,22 +54,23 @@ object Importer {
         val none = "Sans groupe"
         var n = 0
         val buf = ArrayList<Item>(BATCH)
-        var name = ""; var logo = ""; var grp = none
+        var name = ""; var logo = ""; var grp = none; var tvg = ""
         java.io.BufferedReader(java.io.InputStreamReader(open(ctx, s.url), Charsets.UTF_8), 32768).use { r ->
             var l = r.readLine()
             while (l != null) {
                 l = l.trim()
                 if (l.startsWith("#EXTINF")) {
                     logo = attr(l, "tvg-logo=\"")
+                    tvg = attr(l, "tvg-id=\"")
                     val g = attr(l, "group-title=\"")
                     grp = if (g.isEmpty()) none else g
                     name = l.substring(l.lastIndexOf(',') + 1).trim()
                 } else if (l.startsWith("#EXTGRP:")) {
                     grp = l.substring(8).trim().ifEmpty { none }
                 } else if (l.isNotEmpty() && l[0] != '#') {
-                    buf.add(Item(name.ifEmpty { l }, logo, l, grp))
+                    buf.add(Item(name.ifEmpty { l }, logo, l, grp, tvg))
                     n++
-                    name = ""; logo = ""; grp = none
+                    name = ""; logo = ""; grp = none; tvg = ""
                     if (buf.size >= BATCH) { db.insert(s.id, buf); buf.clear(); progress(n) }
                 }
                 l = r.readLine()
@@ -105,13 +106,13 @@ object Importer {
         val buf = ArrayList<Item>(BATCH)
         readArray(
             open(ctx, api + strAct),
-            setOf("name", "stream_icon", "stream_id", "category_id", "container_extension")
+            setOf("name", "stream_icon", "stream_id", "category_id", "container_extension", "epg_channel_id")
         ) { m ->
             val id = m["stream_id"] ?: return@readArray
             val ext = if (kind == "live") "ts" else (m["container_extension"] ?: "mp4")
             val url = "$base/$kind/${s.user}/${s.pass}/$id.$ext"
             val g = prefix + (cats[m["category_id"] ?: ""] ?: "Autres")
-            buf.add(Item(m["name"] ?: id, m["stream_icon"] ?: "", url, g))
+            buf.add(Item(m["name"] ?: id, m["stream_icon"] ?: "", url, g, m["epg_channel_id"] ?: ""))
             n++
             if (buf.size >= BATCH) { db.insert(s.id, buf); buf.clear(); progress(n) }
         }

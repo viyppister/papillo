@@ -52,6 +52,7 @@ class ChannelsActivity : AppCompatActivity() {
                 Intent(this, PlayerActivity::class.java)
                     .putExtra("url", i.url)
                     .putExtra("name", i.name)
+                    .putExtra("tvg", i.tvg)
                     .putExtra("sid", sid)
                     .putExtra("group", group)
                     .putExtra("query", query)

@@ -40,6 +40,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_add).setOnClickListener { showAdd() }
         list.setOnItemClickListener { _, _, pos, _ -> showActions(sources[pos]) }
         refresh()
+
+        val epgStatus = findViewById<TextView>(R.id.epg_status)
+        val say: (String) -> Unit = { m -> runOnUiThread { epgStatus.text = m } }
+        findViewById<Button>(R.id.btn_epg).setOnClickListener { Epg.update(this, true, say) }
+        Epg.updateIfNeeded(this, say)
     }
 
     override fun onDestroy() { super.onDestroy(); io.shutdown() }

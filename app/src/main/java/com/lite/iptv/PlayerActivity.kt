@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -19,13 +20,16 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
  * Lecteur plein écran sans boutons.
- *  - Haut / CH+  : chaîne suivante      - Bas / CH-  : chaîne précédente
- *  - 0-9         : numéro de chaîne (position dans la liste affichée), OK pour valider
- *  - OK          : affiche le numéro et le nom de la chaîne
+ *  - Haut / CH+ : chaîne suivante      - Bas / CH- : chaîne précédente
+ *  - 0-9        : numéro de chaîne (position dans la liste affichée), OK pour valider
+ *  - OK         : affiche les bandeaux (numéro/nom en haut, EPG en bas)
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
@@ -33,9 +37,14 @@ class PlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
     private lateinit var info: TextView
+    private lateinit var bar: View
+    private lateinit var epgNow: TextView
+    private lateinit var epgNext: TextView
+    private lateinit var pb: ProgressBar
     private lateinit var db: Db
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
+    private val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     private var sid = 0L
     private var group: String? = null
@@ -44,10 +53,14 @@ class PlayerActivity : AppCompatActivity() {
     private var total = 0
     private var url = ""
     private var name = ""
+    private var tvg = ""
     private var retries = 0
     private var typed = ""
 
-    private val hideInfo = Runnable { info.visibility = View.GONE }
+    private val hideInfo = Runnable {
+        info.visibility = View.GONE
+        bar.visibility = View.GONE
+    }
     private val commit = Runnable { goToTyped() }
 
     override fun onCreate(b: Bundle?) {
@@ -56,17 +69,22 @@ class PlayerActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = findViewById(R.id.player)
         info = findViewById(R.id.info)
+        bar = findViewById(R.id.epg_bar)
+        epgNow = findViewById(R.id.epg_now)
+        epgNext = findViewById(R.id.epg_next)
+        pb = findViewById(R.id.epg_pb)
         db = Db(this)
 
         url = intent.getStringExtra("url") ?: ""
         name = intent.getStringExtra("name") ?: ""
+        tvg = intent.getStringExtra("tvg") ?: ""
         sid = intent.getLongExtra("sid", 0)
         group = intent.getStringExtra("group")
         query = intent.getStringExtra("query") ?: ""
         pos = intent.getIntExtra("pos", 0)
 
         io.execute { total = db.count(sid, group, query) }
-        showInfo("${pos + 1}  $name")
+        refreshBanner()
     }
 
     override fun onStart() { super.onStart(); start() }
@@ -85,6 +103,7 @@ class PlayerActivity : AppCompatActivity() {
         else -> -1
     }
 
+    /** Intercepte les touches AVANT toutes les vues (le lecteur ne peut plus les absorber). */
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val k = e.keyCode
         val mine = digitOf(k) >= 0 || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN ||
@@ -111,7 +130,7 @@ class PlayerActivity : AppCompatActivity() {
                 ui.removeCallbacks(commit)
                 goToTyped()
             } else {
-                showInfo("${pos + 1}  $name")
+                refreshBanner()
             }
         }
     }
@@ -133,7 +152,7 @@ class PlayerActivity : AppCompatActivity() {
             var np = pos + delta
             if (np >= total) np = 0
             if (np < 0) np = total - 1
-            load(np, null)
+            load(np)
         }
     }
 
@@ -144,32 +163,78 @@ class PlayerActivity : AppCompatActivity() {
             if (index < 0 || index >= total) {
                 ui.post { showInfo("$label : introuvable") }
             } else {
-                load(index, label)
+                load(index)
             }
         }
     }
 
-    private fun load(index: Int, @Suppress("UNUSED_PARAMETER") label: String?) {
-        val it = db.items(sid, group, query, 1, index).firstOrNull() ?: return
+    private fun load(index: Int) {
+        val item = db.items(sid, group, query, 1, index).firstOrNull() ?: return
         ui.post {
             pos = index
-            url = it.url
-            name = it.name
+            url = item.url
+            name = item.name
+            tvg = item.tvg
             retries = 0
             player?.let { p ->
                 p.setMediaItem(MediaItem.fromUri(url))
                 p.prepare()
                 p.playWhenReady = true
             }
-            showInfo("${pos + 1}  $name")
+            refreshBanner()
         }
     }
 
+    // --------------------------------------------------------------- Bandeaux
     private fun showInfo(text: String) {
         info.text = text
         info.visibility = View.VISIBLE
         ui.removeCallbacks(hideInfo)
-        ui.postDelayed(hideInfo, 3000)
+        ui.postDelayed(hideInfo, 6000)
+    }
+
+    private fun hm(sec: Long): String = fmt.format(Date(sec * 1000))
+
+    /** Bandeau haut (numéro + nom) immédiat, puis bandeau EPG dès que la base répond. */
+    private fun refreshBanner() {
+        val p = pos
+        val nm = name
+        val tv = tvg
+        showInfo("${p + 1}  $nm")
+        io.execute {
+            val ch = db.epgResolve(tv, nm)
+            val now = System.currentTimeMillis() / 1000
+            val progs = if (ch != null) db.epgNowNext(ch, now) else emptyList()
+            ui.post { if (p == pos) showEpg(progs, ch != null, now) }
+        }
+    }
+
+    private fun showEpg(progs: List<Prog>, matched: Boolean, now: Long) {
+        if (progs.isEmpty()) {
+            epgNow.text = when {
+                Epg.running -> "EPG en cours de chargement…"
+                matched -> "Aucun programme disponible"
+                else -> "Pas de guide pour cette chaîne"
+            }
+            epgNext.text = ""
+            pb.visibility = View.GONE
+        } else {
+            val a = progs[0]
+            if (a.start <= now) {
+                epgNow.text = "${hm(a.start)} - ${hm(a.stop)}   ${a.title}"
+                pb.visibility = View.VISIBLE
+                pb.progress = ((now - a.start) * 100 / (a.stop - a.start).coerceAtLeast(1)).toInt()
+                val b = progs.getOrNull(1)
+                epgNext.text = if (b != null) "Ensuite  ${hm(b.start)}   ${b.title}" else ""
+            } else {
+                epgNow.text = "À suivre  ${hm(a.start)}   ${a.title}"
+                pb.visibility = View.GONE
+                epgNext.text = ""
+            }
+        }
+        bar.visibility = View.VISIBLE
+        ui.removeCallbacks(hideInfo)
+        ui.postDelayed(hideInfo, 6000)
     }
 
     // ------------------------------------------------------------------ Lecteur

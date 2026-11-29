@@ -6,22 +6,39 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 data class Source(val id: Long, val name: String, val type: Int, val url: String, val user: String, val pass: String)
-data class Item(val name: String, val logo: String, val url: String, val group: String)
+data class Item(val name: String, val logo: String, val url: String, val group: String, val tvg: String = "")
+class Prog(val ch: String, val start: Long, val stop: Long, val title: String)
 
 /**
- * Les chaînes sont stockées dans SQLite (disque) et lues par pages :
- * la RAM reste constante même avec 100 000 entrées.
+ * Chaînes et EPG stockés dans SQLite (disque) : la RAM reste constante.
+ * Mode WAL activé : la lecture reste fluide pendant l'import de l'EPG.
  */
-class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 1) {
+class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 2) {
+
+    init { setWriteAheadLoggingEnabled(true) }
 
     override fun onCreate(d: SQLiteDatabase) {
         d.execSQL("CREATE TABLE sources(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,type INTEGER,url TEXT,user TEXT,pass TEXT)")
-        d.execSQL("CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT,sid INTEGER,grp TEXT,name TEXT,logo TEXT,url TEXT)")
+        d.execSQL("CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT,sid INTEGER,grp TEXT,name TEXT,logo TEXT,url TEXT,tvg TEXT DEFAULT '')")
         d.execSQL("CREATE INDEX idx_items ON items(sid,grp)")
+        createEpg(d)
     }
 
-    override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {}
+    private fun createEpg(d: SQLiteDatabase) {
+        d.execSQL("CREATE TABLE IF NOT EXISTS epg(ch TEXT,t0 INTEGER,t1 INTEGER,title TEXT,gen INTEGER)")
+        d.execSQL("CREATE INDEX IF NOT EXISTS idx_epg ON epg(ch,t0)")
+        d.execSQL("CREATE TABLE IF NOT EXISTS epg_ch(norm TEXT,id TEXT)")
+        d.execSQL("CREATE INDEX IF NOT EXISTS idx_epg_ch ON epg_ch(norm)")
+    }
 
+    override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {
+        if (o < 2) {
+            try { d.execSQL("ALTER TABLE items ADD COLUMN tvg TEXT DEFAULT ''") } catch (_: Exception) {}
+            createEpg(d)
+        }
+    }
+
+    // ------------------------------------------------------------ Sources / chaînes
     @Synchronized
     fun sources(): List<Source> {
         val r = ArrayList<Source>()
@@ -54,7 +71,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 1) {
         val d = writableDatabase
         d.beginTransaction()
         try {
-            val st = d.compileStatement("INSERT INTO items(sid,grp,name,logo,url) VALUES(?,?,?,?,?)")
+            val st = d.compileStatement("INSERT INTO items(sid,grp,name,logo,url,tvg) VALUES(?,?,?,?,?,?)")
             for (i in batch) {
                 st.clearBindings()
                 st.bindLong(1, sid)
@@ -62,6 +79,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 1) {
                 st.bindString(3, i.name)
                 st.bindString(4, i.logo)
                 st.bindString(5, i.url)
+                st.bindString(6, i.tvg)
                 st.executeInsert()
             }
             d.setTransactionSuccessful()
@@ -92,15 +110,115 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 1) {
 
     @Synchronized
     fun items(sid: Long, group: String?, q: String, limit: Int, offset: Int): List<Item> {
-        val sb = StringBuilder("SELECT name,logo,url,grp FROM items WHERE sid=?")
+        val sb = StringBuilder("SELECT name,logo,url,grp,tvg FROM items WHERE sid=?")
         val args = arrayListOf(sid.toString())
         if (group != null) { sb.append(" AND grp=?"); args += group }
         if (q.isNotEmpty()) { sb.append(" AND name LIKE ?"); args += "%$q%" }
         sb.append(" ORDER BY id LIMIT $limit OFFSET $offset")
         val r = ArrayList<Item>(limit)
         readableDatabase.rawQuery(sb.toString(), args.toTypedArray()).use {
-            while (it.moveToNext()) r += Item(it.getString(0), it.getString(1), it.getString(2), it.getString(3))
+            while (it.moveToNext()) r += Item(
+                it.getString(0) ?: "", it.getString(1) ?: "", it.getString(2) ?: "",
+                it.getString(3) ?: "", it.getString(4) ?: ""
+            )
         }
         return r
+    }
+
+    // ------------------------------------------------------------------------ EPG
+    @Synchronized
+    fun epgCount(): Int {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM epg", null).use {
+            return if (it.moveToFirst()) it.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
+    fun epgSetChannels(l: List<Pair<String, String>>) {
+        val d = writableDatabase
+        d.beginTransaction()
+        try {
+            d.delete("epg_ch", null, null)
+            val st = d.compileStatement("INSERT INTO epg_ch(norm,id) VALUES(?,?)")
+            for ((n, id) in l) {
+                if (n.isEmpty()) continue
+                st.clearBindings()
+                st.bindString(1, n)
+                st.bindString(2, id)
+                st.executeInsert()
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun epgInsert(l: List<Prog>, gen: Long) {
+        val d = writableDatabase
+        d.beginTransaction()
+        try {
+            val st = d.compileStatement("INSERT INTO epg(ch,t0,t1,title,gen) VALUES(?,?,?,?,?)")
+            for (p in l) {
+                st.clearBindings()
+                st.bindString(1, p.ch)
+                st.bindLong(2, p.start)
+                st.bindLong(3, p.stop)
+                st.bindString(4, p.title)
+                st.bindLong(5, gen)
+                st.executeInsert()
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+    }
+
+    /** Supprime les anciennes générations une fois la nouvelle importée (l'ancien EPG reste utilisable pendant l'import). */
+    @Synchronized
+    fun epgPurge(gen: Long) {
+        writableDatabase.delete("epg", "gen<>?", arrayOf(gen.toString()))
+    }
+
+    /** Programme en cours + suivant (ou les 2 prochains si rien n'est en cours). */
+    @Synchronized
+    fun epgNowNext(ch: String, now: Long): List<Prog> {
+        val r = ArrayList<Prog>(2)
+        readableDatabase.rawQuery(
+            "SELECT t0,t1,title FROM epg WHERE ch=? AND t1>? GROUP BY t0 ORDER BY t0 LIMIT 2",
+            arrayOf(ch, now.toString())
+        ).use {
+            while (it.moveToNext()) r += Prog(ch, it.getLong(0), it.getLong(1), it.getString(2) ?: "")
+        }
+        return r
+    }
+
+    /** Trouve l'identifiant XMLTV d'une chaîne : tvg-id d'abord, puis nom normalisé (exact, puis approchant). */
+    @Synchronized
+    fun epgResolve(tvg: String, name: String): String? {
+        val d = readableDatabase
+        fun one(sql: String, vararg a: String): String? =
+            d.rawQuery(sql, arrayOf(*a)).use { if (it.moveToFirst()) it.getString(0) else null }
+
+        val t = tvg.substringBefore('@').trim()
+        if (t.isNotEmpty()) {
+            one("SELECT id FROM epg_ch WHERE id COLLATE NOCASE = ? LIMIT 1", t)?.let { return it }
+            val nt = Epg.norm(Epg.stripTld(t))
+            if (nt.isNotEmpty()) one("SELECT id FROM epg_ch WHERE norm=? LIMIT 1", nt)?.let { return it }
+        }
+        val n = Epg.norm(name)
+        if (n.isEmpty()) return null
+        one("SELECT id FROM epg_ch WHERE norm=? LIMIT 1", n)?.let { return it }
+        if (n.length >= 4) {
+            one(
+                "SELECT id FROM epg_ch WHERE length(norm)>=4 AND ? LIKE norm||'%' AND length(?)-length(norm)<=3 ORDER BY length(norm) DESC LIMIT 1",
+                n, n
+            )?.let { return it }
+            one(
+                "SELECT id FROM epg_ch WHERE norm LIKE ?||'%' AND length(norm)-length(?)<=3 ORDER BY length(norm) LIMIT 1",
+                n, n
+            )?.let { return it }
+        }
+        return null
     }
 }
