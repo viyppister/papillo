@@ -13,11 +13,14 @@ class Prog(val ch: String, val start: Long, val stop: Long, val title: String)
  * Chaînes, favoris et EPG stockés dans SQLite (disque) : la RAM reste constante.
  * Mode WAL activé : la lecture reste fluide pendant l'import de l'EPG.
  */
-class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 3) {
+class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 4) {
 
     companion object {
         /** Nom du groupe virtuel des favoris. */
         const val FAV = "★ Favoris"
+
+        /** Nom du groupe virtuel des chaînes masquées. */
+        const val HIDDEN = "✕ Masquées"
     }
 
     init { setWriteAheadLoggingEnabled(true) }
@@ -28,6 +31,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 3) {
         d.execSQL("CREATE INDEX idx_items ON items(sid,grp)")
         createEpg(d)
         createFav(d)
+        createHide(d)
     }
 
     private fun createEpg(d: SQLiteDatabase) {
@@ -42,12 +46,20 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 3) {
         d.execSQL("CREATE INDEX IF NOT EXISTS idx_favs ON favs(sid,url)")
     }
 
+    private fun createHide(d: SQLiteDatabase) {
+        d.execSQL("CREATE TABLE IF NOT EXISTS hid(sid INTEGER,url TEXT)")
+        d.execSQL("CREATE INDEX IF NOT EXISTS idx_hid ON hid(sid,url)")
+        d.execSQL("CREATE TABLE IF NOT EXISTS hgrp(sid INTEGER,grp TEXT)")
+        d.execSQL("CREATE INDEX IF NOT EXISTS idx_hgrp ON hgrp(sid,grp)")
+    }
+
     override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) {
             try { d.execSQL("ALTER TABLE items ADD COLUMN tvg TEXT DEFAULT ''") } catch (_: Exception) {}
             createEpg(d)
         }
         if (o < 3) createFav(d)
+        if (o < 4) createHide(d)
     }
 
     // ------------------------------------------------------------ Sources / chaînes
@@ -74,6 +86,8 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 3) {
         val d = writableDatabase
         d.delete("items", "sid=?", arrayOf(id.toString()))
         d.delete("favs", "sid=?", arrayOf(id.toString()))
+        d.delete("hid", "sid=?", arrayOf(id.toString()))
+        d.delete("hgrp", "sid=?", arrayOf(id.toString()))
         d.delete("sources", "id=?", arrayOf(id.toString()))
     }
 
@@ -104,43 +118,123 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 3) {
         }
     }
 
+    /** Groupes de la liste ; les groupes masqués sont exclus sauf si [includeHidden]. */
     @Synchronized
-    fun groups(sid: Long): List<String> {
+    fun groups(sid: Long, includeHidden: Boolean = false): List<String> {
         val r = ArrayList<String>()
-        readableDatabase.rawQuery("SELECT DISTINCT grp FROM items WHERE sid=? ORDER BY grp", arrayOf(sid.toString())).use {
+        val sql = if (includeHidden) "SELECT DISTINCT grp FROM items WHERE sid=? ORDER BY grp"
+        else "SELECT DISTINCT grp FROM items WHERE sid=? AND grp NOT IN (SELECT grp FROM hgrp WHERE sid=?) ORDER BY grp"
+        val args = if (includeHidden) arrayOf(sid.toString()) else arrayOf(sid.toString(), sid.toString())
+        readableDatabase.rawQuery(sql, args).use {
             while (it.moveToNext()) r += it.getString(0)
         }
         return r
     }
 
+    /**
+     * "FROM ... WHERE ..." selon le contexte : liste normale (chaînes et groupes masqués exclus),
+     * favoris, ou chaînes masquées. Le filtrage est fait par SQLite (index), rien n'est gardé en RAM.
+     */
+    private fun from(sid: Long, group: String?, q: String, args: ArrayList<String>): String {
+        val sb = StringBuilder()
+        when (group) {
+            FAV -> {
+                sb.append("FROM favs WHERE sid=?")
+                args += sid.toString()
+            }
+            HIDDEN -> {
+                sb.append("FROM items WHERE sid=? AND EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url)")
+                args += sid.toString()
+            }
+            else -> {
+                sb.append("FROM items WHERE sid=? AND NOT EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url)")
+                args += sid.toString()
+                if (group != null) {
+                    sb.append(" AND grp=?")
+                    args += group
+                } else {
+                    sb.append(" AND grp NOT IN (SELECT grp FROM hgrp WHERE sid=?)")
+                    args += sid.toString()
+                }
+            }
+        }
+        if (q.isNotEmpty()) {
+            sb.append(" AND name LIKE ?")
+            args += "%$q%"
+        }
+        return sb.toString()
+    }
+
     @Synchronized
     fun count(sid: Long, group: String?, q: String): Int {
-        val fav = group == FAV
-        val sb = StringBuilder("SELECT COUNT(*) FROM ${if (fav) "favs" else "items"} WHERE sid=?")
-        val args = arrayListOf(sid.toString())
-        if (group != null && !fav) { sb.append(" AND grp=?"); args += group }
-        if (q.isNotEmpty()) { sb.append(" AND name LIKE ?"); args += "%$q%" }
-        readableDatabase.rawQuery(sb.toString(), args.toTypedArray()).use {
+        val args = ArrayList<String>()
+        val sql = "SELECT COUNT(*) " + from(sid, group, q, args)
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use {
             return if (it.moveToFirst()) it.getInt(0) else 0
         }
     }
 
     @Synchronized
     fun items(sid: Long, group: String?, q: String, limit: Int, offset: Int): List<Item> {
-        val fav = group == FAV
-        val sb = StringBuilder("SELECT name,logo,url,grp,tvg FROM ${if (fav) "favs" else "items"} WHERE sid=?")
-        val args = arrayListOf(sid.toString())
-        if (group != null && !fav) { sb.append(" AND grp=?"); args += group }
-        if (q.isNotEmpty()) { sb.append(" AND name LIKE ?"); args += "%$q%" }
-        sb.append(" ORDER BY id LIMIT $limit OFFSET $offset")
+        val args = ArrayList<String>()
+        val sql = "SELECT name,logo,url,grp,tvg " + from(sid, group, q, args) + " ORDER BY id LIMIT $limit OFFSET $offset"
         val r = ArrayList<Item>(minOf(limit, 1000))
-        readableDatabase.rawQuery(sb.toString(), args.toTypedArray()).use {
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use {
             while (it.moveToNext()) r += Item(
                 it.getString(0) ?: "", it.getString(1) ?: "", it.getString(2) ?: "",
                 it.getString(3) ?: "", it.getString(4) ?: ""
             )
         }
         return r
+    }
+
+    // ------------------------------------------------------------------- Masquage
+    @Synchronized
+    fun hideChannel(sid: Long, url: String) {
+        val d = writableDatabase
+        d.delete("hid", "sid=? AND url=?", arrayOf(sid.toString(), url))
+        d.insert("hid", null, ContentValues().apply { put("sid", sid); put("url", url) })
+    }
+
+    @Synchronized
+    fun unhideChannel(sid: Long, url: String) {
+        writableDatabase.delete("hid", "sid=? AND url=?", arrayOf(sid.toString(), url))
+    }
+
+    @Synchronized
+    fun hiddenGroups(sid: Long): HashSet<String> {
+        val r = HashSet<String>()
+        readableDatabase.rawQuery("SELECT grp FROM hgrp WHERE sid=?", arrayOf(sid.toString())).use {
+            while (it.moveToNext()) r.add(it.getString(0) ?: "")
+        }
+        return r
+    }
+
+    /** Masque ou réaffiche un groupe entier. Retourne true s'il est maintenant masqué. */
+    @Synchronized
+    fun toggleGroupHidden(sid: Long, grp: String): Boolean {
+        val d = writableDatabase
+        if (d.delete("hgrp", "sid=? AND grp=?", arrayOf(sid.toString(), grp)) > 0) return false
+        d.insert("hgrp", null, ContentValues().apply { put("sid", sid); put("grp", grp) })
+        return true
+    }
+
+    @Synchronized
+    fun hideGroup(sid: Long, grp: String) {
+        val d = writableDatabase
+        d.delete("hgrp", "sid=? AND grp=?", arrayOf(sid.toString(), grp))
+        d.insert("hgrp", null, ContentValues().apply { put("sid", sid); put("grp", grp) })
+    }
+
+    /** Masque d'un coup toutes les chaînes visibles qui correspondent à la recherche. */
+    @Synchronized
+    fun hideSearch(sid: Long, group: String?, q: String): Int {
+        if (q.isEmpty() || group == FAV || group == HIDDEN) return 0
+        val args = ArrayList<String>()
+        val sql = "INSERT INTO hid(sid,url) SELECT sid,url " + from(sid, group, q, args)
+        val st = writableDatabase.compileStatement(sql)
+        for (i in args.indices) st.bindString(i + 1, args[i])
+        return st.executeUpdateDelete()
     }
 
     // --------------------------------------------------------------------- Favoris

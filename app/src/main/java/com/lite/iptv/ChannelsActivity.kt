@@ -17,9 +17,14 @@ import coil.dispose
 import coil.load
 import java.util.concurrent.Executors
 
+/** Ligne de la liste des groupes (hidden = groupe masqué, special = ★ Tout / Favoris / Masquées). */
+class GRow(val name: String, val hidden: Boolean = false, val special: Boolean = false)
+
 /**
  * Liste paginée (200 par 200) : groupes à gauche, chaînes à droite, recherche en haut.
- * Appui long sur une chaîne = ajouter / retirer des favoris.
+ * Appui long sur une chaîne : favori / masquer (chaîne, groupe, résultats de recherche).
+ * Appui long sur un groupe : masquer / réafficher le groupe.
+ * Le filtrage des éléments masqués est fait par SQLite : aucune charge mémoire en plus.
  */
 class ChannelsActivity : AppCompatActivity() {
 
@@ -36,7 +41,7 @@ class ChannelsActivity : AppCompatActivity() {
     private val all = "★ Tout"
     @Volatile private var favs = HashSet<String>()
     private lateinit var itemsA: Adapter<Item>
-    private lateinit var groupsA: Adapter<String>
+    private lateinit var groupsA: Adapter<GRow>
     private val searchRun = Runnable { reload() }
 
     override fun onCreate(b: Bundle?) {
@@ -45,15 +50,24 @@ class ChannelsActivity : AppCompatActivity() {
         db = Db(this)
         sid = intent.getLongExtra("sid", 0)
 
-        groupsA = Adapter(R.layout.row_group, { v, g -> (v as TextView).text = g }) { g ->
-            group = if (g == all) null else g
+        groupsA = Adapter<GRow>(R.layout.row_group, { v, g ->
+            (v as TextView).text = (if (g.hidden) "✕ " else "") + g.name
+            v.alpha = if (g.hidden) 0.55f else 1f
+        }, { g -> if (!g.special) toggleGroup(g) }) { g ->
+            group = if (g.name == all) null else g.name
             reload()
         }
-        itemsA = Adapter(R.layout.row_item, { v, i ->
-            v.findViewById<TextView>(R.id.name).text = if (i.url in favs) "★ ${i.name}" else i.name
+
+        itemsA = Adapter<Item>(R.layout.row_item, { v, i ->
+            v.findViewById<TextView>(R.id.name).text = (if (i.url in favs) "★ " else "") + i.name
             val img = v.findViewById<ImageView>(R.id.logo)
-            if (i.logo.isNotEmpty()) img.load(i.logo) { size(96); placeholder(R.drawable.ic_placeholder); error(R.drawable.ic_placeholder) } else { img.dispose(); img.setImageResource(R.drawable.ic_placeholder) }
-        }, { i -> toggleFav(i) }) { i -> open(i) }
+            if (i.logo.isNotEmpty()) {
+                img.load(i.logo) { size(96); placeholder(R.drawable.ic_placeholder); error(R.drawable.ic_placeholder) }
+            } else {
+                img.dispose()
+                img.setImageResource(R.drawable.ic_placeholder)
+            }
+        }, { i -> itemMenu(i) }) { i -> open(i) }
 
         findViewById<RecyclerView>(R.id.groups).apply {
             layoutManager = LinearLayoutManager(this@ChannelsActivity)
@@ -78,14 +92,7 @@ class ChannelsActivity : AppCompatActivity() {
             ui.postDelayed(searchRun, 350)
         }
 
-        io.execute {
-            val g = listOf(all, Db.FAV) + db.groups(sid)
-            favs = db.favUrls(sid)
-            ui.post {
-                groupsA.set(g)
-                itemsA.notifyDataSetChanged()
-            }
-        }
+        loadGroups()
         reload()
     }
 
@@ -101,6 +108,119 @@ class ChannelsActivity : AppCompatActivity() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
         io.shutdown()
+    }
+
+    // ------------------------------------------------------------------ Groupes
+    private fun loadGroups() {
+        io.execute {
+            val hid = db.hiddenGroups(sid)
+            val names = db.groups(sid, true)
+            val rows = ArrayList<GRow>()
+            rows.add(GRow(all, special = true))
+            rows.add(GRow(Db.FAV, special = true))
+            rows.add(GRow(Db.HIDDEN, special = true))
+            for (g in names) if (g !in hid) rows.add(GRow(g))
+            for (g in names) if (g in hid) rows.add(GRow(g, hidden = true))
+            favs = db.favUrls(sid)
+            ui.post {
+                groupsA.set(rows)
+                itemsA.notifyDataSetChanged()
+            }
+        }
+    }
+
+    private fun toggleGroup(g: GRow) {
+        io.execute {
+            val now = db.toggleGroupHidden(sid, g.name)
+            ui.post {
+                Toast.makeText(this, if (now) "Groupe masqué" else "Groupe réaffiché", Toast.LENGTH_SHORT).show()
+                loadGroups()
+                if (group == null) reload()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------- Menu
+    private fun itemMenu(i: Item) {
+        val labels = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        if (group == Db.HIDDEN) {
+            labels.add("Réafficher cette chaîne")
+            acts.add { unhide(i) }
+        } else {
+            labels.add(if (i.url in favs) "Retirer des favoris" else "★ Ajouter aux favoris")
+            acts.add { toggleFav(i) }
+            if (group != Db.FAV) {
+                labels.add("Masquer cette chaîne")
+                acts.add { hide(i) }
+                if (i.group.isNotEmpty()) {
+                    labels.add("Masquer le groupe « ${i.group} »")
+                    acts.add { hideGroupOf(i.group) }
+                }
+                if (query.isNotEmpty()) {
+                    labels.add("Masquer toutes les chaînes de cette recherche")
+                    acts.add { hideResults() }
+                }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(i.name)
+            .setItems(labels.toTypedArray()) { _, w -> acts[w]() }
+            .show()
+    }
+
+    private fun removeFromList(i: Item) {
+        val idx = itemsA.data.indexOfFirst { x -> x === i }
+        if (idx >= 0) {
+            itemsA.data.removeAt(idx)
+            itemsA.notifyItemRemoved(idx)
+        }
+    }
+
+    private fun hide(i: Item) {
+        io.execute {
+            db.hideChannel(sid, i.url)
+            ui.post {
+                removeFromList(i)
+                Toast.makeText(this, "Chaîne masquée (retrouvez-la dans « ${Db.HIDDEN} »)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun unhide(i: Item) {
+        io.execute {
+            db.unhideChannel(sid, i.url)
+            ui.post {
+                removeFromList(i)
+                Toast.makeText(this, "Chaîne réaffichée", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun hideGroupOf(g: String) {
+        io.execute {
+            db.hideGroup(sid, g)
+            ui.post {
+                Toast.makeText(this, "Groupe masqué", Toast.LENGTH_SHORT).show()
+                loadGroups()
+                if (group == null || group == g) {
+                    group = null
+                    reload()
+                }
+            }
+        }
+    }
+
+    private fun hideResults() {
+        val g = group
+        val q = query
+        io.execute {
+            val n = db.hideSearch(sid, g, q)
+            ui.post {
+                Toast.makeText(this, "$n chaînes masquées", Toast.LENGTH_SHORT).show()
+                reload()
+            }
+        }
     }
 
     private fun toggleFav(i: Item) {
@@ -119,6 +239,7 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------ Ouverture
     private fun open(i: Item) {
         if (i.url.startsWith("series://")) {
             showEpisodes(i)
@@ -165,6 +286,7 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------- Pagination
     private fun reload() {
         gen++
         end = false

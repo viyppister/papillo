@@ -11,6 +11,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -119,7 +120,7 @@ class PlayerActivity : AppCompatActivity() {
                 "${idx + 1}  " + (if (row.url in favs) "★ " else "") + row.name
             val img = v.findViewById<ImageView>(R.id.logo)
             if (row.logo.isNotEmpty()) img.load(row.logo) { size(96); placeholder(R.drawable.ic_placeholder); error(R.drawable.ic_placeholder) } else { img.dispose(); img.setImageResource(R.drawable.ic_placeholder) }
-        }, { d -> toggleFavItem(d.second) }) { d -> selectFromPanel(d.first, d.second) }
+        }, { d -> panelMenu(d.first, d.second) }) { d -> selectFromPanel(d.first, d.second) }
 
         panelList.layoutManager = LinearLayoutManager(this)
         panelList.adapter = panelA
@@ -295,6 +296,28 @@ class PlayerActivity : AppCompatActivity() {
             ui.post {
                 showInfo(if (now) "★ Ajoutée aux favoris" else "Retirée des favoris")
                 panelA.notifyDataSetChanged()
+            }
+        }
+    }
+
+    /** Appui long dans le panneau : favori ou masquer la chaîne. */
+    private fun panelMenu(idx: Int, item: Item) {
+        val isFav = item.url in favs
+        AlertDialog.Builder(this)
+            .setTitle(item.name)
+            .setItems(arrayOf(if (isFav) "Retirer des favoris" else "★ Ajouter aux favoris", "Masquer cette chaîne")) { _, w ->
+                if (w == 0) toggleFavItem(item) else hideFromPanel(idx, item)
+            }.show()
+    }
+
+    private fun hideFromPanel(idx: Int, item: Item) {
+        io.execute {
+            db.hideChannel(sid, item.url)
+            ui.post {
+                if (pGroup == group && pQuery == query && idx <= pos && pos > 0) pos--
+                total = 0
+                showInfo("Chaîne masquée")
+                loadPanel(pGroup, pQuery, maxOf(idx - 1, 0))
             }
         }
     }
