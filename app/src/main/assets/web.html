@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>papillo</title>
+<style>
+:root{--bg:#14110f;--sf:#221c17;--ac:#ff8a00;--al:#ffb04d;--mu:#c9b8a6;--dk:#1a1005;--bd:#3a2f26}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#fff;font:15px system-ui,"Segoe UI",Arial,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--sf);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+h1{margin:0;font-size:22px;color:var(--ac)}
+nav{display:flex;gap:6px}
+button,select,input{font:inherit}
+button{background:var(--ac);color:var(--dk);border:0;border-radius:8px;padding:7px 13px;font-weight:700;cursor:pointer}
+button:hover{background:var(--al)}
+button.sec{background:#3a2f26;color:#fff}
+button.sec:hover{background:#4b3d31}
+button.dg{background:#c0392b;color:#fff}
+input,select{background:var(--sf);color:#fff;border:1px solid var(--bd);border-radius:8px;padding:7px 10px}
+input:focus,select:focus{outline:2px solid var(--ac)}
+main{padding:18px 20px;max-width:1300px;margin:auto}
+.mu{color:var(--mu)}.err{color:#ff6b5b}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--bd);vertical-align:middle}
+th{color:var(--mu);font-weight:600}
+tr.hid td.nm{opacity:.45;text-decoration:line-through}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.box{max-width:340px;margin:12vh auto;background:var(--sf);padding:26px;border-radius:14px;text-align:center}
+.box input{width:100%;font-size:26px;text-align:center;letter-spacing:8px;margin:12px 0}
+.cols{display:flex;gap:16px;align-items:flex-start}
+#grp{width:280px;max-height:70vh;overflow:auto;background:var(--sf);border-radius:12px;padding:6px;flex:none}
+#grp div{display:flex;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer}
+#grp div:hover{background:#2e261f}
+#grp div.sel{background:var(--ac);color:var(--dk)}
+#grp .gn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#grp .gh{opacity:.5}
+#grp button{padding:2px 8px;font-size:12px}
+#lst{flex:1;min-width:0}
+.tag{font-size:12px;color:var(--mu)}
+form.card{background:var(--sf);border-radius:12px;padding:14px;margin-top:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+@media(max-width:800px){.cols{flex-direction:column}#grp{width:100%;max-height:30vh}}
+</style></head><body>
+
+<div id="login" class="box">
+  <h2 style="color:var(--ac);margin:0">&#129419; papillo</h2>
+  <p class="mu">Saisissez le PIN affiché sur la TV</p>
+  <input id="pin" inputmode="numeric" maxlength="4" autofocus>
+  <button id="go">Entrer</button>
+  <div id="lerr" class="err"></div>
+</div>
+
+<div id="app" hidden>
+  <header><h1>&#129419; papillo</h1>
+    <nav><button data-t="src">Listes</button><button class="sec" data-t="ch">Chaînes</button><button class="sec" data-t="epg">EPG</button></nav>
+    <span id="st" class="mu"></span></header>
+  <main>
+    <section id="t-src">
+      <table><thead><tr><th>Nom</th><th>Type</th><th>Source</th><th>Chaînes</th><th></th></tr></thead><tbody id="srcb"></tbody></table>
+      <form class="card" id="sf" onsubmit="return false">
+        <h3 id="sft" style="grid-column:1/-1;margin:0">Ajouter une liste</h3>
+        <input id="f-name" placeholder="Nom">
+        <select id="f-type"><option value="0">M3U (URL)</option><option value="1">Xtream</option></select>
+        <input id="f-url" placeholder="URL (http://…)">
+        <input id="f-user" placeholder="Utilisateur (Xtream)">
+        <input id="f-pass" placeholder="Mot de passe (vide = inchangé)">
+        <div class="row" style="grid-column:1/-1">
+          <button id="f-save" type="button">Ajouter</button>
+          <button class="sec" id="f-cancel" type="button" hidden>Annuler</button>
+          <span class="tag">ou</span>
+          <button class="sec" id="f-up" type="button">Envoyer un fichier M3U…</button>
+          <input type="file" id="f-file" hidden>
+        </div>
+      </form>
+    </section>
+
+    <section id="t-ch" hidden>
+      <div class="row">
+        <select id="c-src"></select>
+        <input id="c-q" placeholder="Rechercher…" size="24">
+        <select id="c-only"><option value="">Toutes</option><option value="fav">Favoris</option><option value="hid">Masquées</option></select>
+        <span id="c-info" class="mu"></span>
+      </div>
+      <div class="row" id="bar">
+        <button class="sec" data-a="selall">Tout cocher</button>
+        <button data-a="hide">Masquer la sélection</button>
+        <button class="sec" data-a="show">Réafficher la sélection</button>
+        <button data-a="fav">★ Favori +</button>
+        <button class="sec" data-a="unfav">★ Favori −</button>
+        <button class="dg" data-a="hideall">Masquer tout le résultat</button>
+        <button class="sec" data-a="showall">Réafficher tout le résultat</button>
+      </div>
+      <div class="cols">
+        <div id="grp"></div>
+        <div id="lst"><table><tbody id="rows"></tbody></table>
+          <div class="row"><button class="sec" id="more" hidden>Charger plus</button></div></div>
+      </div>
+    </section>
+
+    <section id="t-epg" hidden>
+      <p class="mu">Source : https://xmltvfr.fr/xmltv/xmltv.xml.gz (mise à jour automatique toutes les 24 h)</p>
+      <div class="row"><button id="epg-go">Actualiser l'EPG maintenant</button></div>
+      <p id="epg-st"></p>
+    </section>
+  </main>
+</div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+let tok=sessionStorage.getItem('t')||'',S={sid:0,g:'',q:'',only:'',off:0,total:0,sel:new Set()},editId=0,wasBusy=false,pt=0,SRC=[];
+
+function el(t,p,...c){
+  const e=document.createElement(t);
+  if(p)for(const k in p){
+    if(k==='on')for(const ev in p.on)e.addEventListener(ev,p.on[ev]);
+    else if(k==='cls')e.className=p.cls;
+    else e[k]=p[k]}
+  for(const x of c)e.append(x);
+  return e}
+
+async function api(path,body){
+  const o={headers:{'X-Token':tok}};
+  if(body!==undefined){o.method='POST';o.headers['Content-Type']='application/json';o.body=JSON.stringify(body)}
+  const r=await fetch(path,o);
+  if(r.status===401&&path!=='/api/login'){tok='';sessionStorage.removeItem('t');showLogin();throw new Error('Session expirée')}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||'Erreur '+r.status);
+  return j}
+
+async function act(p,b){try{await api(p,b);return true}catch(e){alert(e.message);return false}}
+
+function showLogin(){$('#login').hidden=false;$('#app').hidden=true}
+function showApp(){$('#login').hidden=true;$('#app').hidden=false;loadSources();poll()}
+
+$('#go').onclick=async()=>{
+  try{const j=await api('/api/login',{pin:$('#pin').value});tok=j.token;sessionStorage.setItem('t',tok);$('#lerr').textContent='';showApp()}
+  catch(e){$('#lerr').textContent=e.message}};
+$('#pin').addEventListener('keydown',e=>{if(e.key==='Enter')$('#go').click()});
+
+$$('nav button').forEach(b=>b.onclick=()=>{
+  $$('nav button').forEach(x=>x.className='sec');b.className='';
+  ['src','ch','epg'].forEach(t=>$('#t-'+t).hidden=t!==b.dataset.t);
+  if(b.dataset.t==='ch')openCh()});
+
+/* ---------------- Listes ---------------- */
+async function loadSources(){
+  SRC=await api('/api/sources');
+  const tb=$('#srcb');tb.textContent='';
+  for(const s of SRC){
+    tb.append(el('tr',0,
+      el('td',{textContent:s.name}),
+      el('td',{textContent:s.type?'Xtream':'M3U'}),
+      el('td',{cls:'tag',textContent:s.file?'fichier envoyé':s.url}),
+      el('td',{textContent:s.count}),
+      el('td',0,
+        el('button',{textContent:'Chaînes',on:{click:()=>{S.sid=s.id;$$('nav button')[1].click()}}}),' ',
+        el('button',{cls:'sec',textContent:'Actualiser',on:{click:async()=>{if(await act('/api/source/refresh',{id:s.id}))poll()}}}),' ',
+        el('button',{cls:'sec',textContent:'Modifier',on:{click:()=>edit(s)}}),' ',
+        el('button',{cls:'sec',textContent:'Fichier…',on:{click:()=>{editId=s.id;$('#f-file').click()}}}),' ',
+        el('button',{cls:'dg',textContent:'Supprimer',on:{click:()=>del(s)}}))))}}
+
+async function del(s){
+  if(!confirm('Supprimer la liste « '+s.name+' » et ses favoris ?'))return;
+  if(await act('/api/source/delete',{id:s.id}))loadSources()}
+
+function edit(s){
+  editId=s.id;
+  $('#sft').textContent='Modifier « '+s.name+' »';
+  $('#f-name').value=s.name;$('#f-type').value=s.type;
+  $('#f-url').value=s.file?'':s.url;$('#f-user').value=s.user;$('#f-pass').value='';
+  $('#f-save').textContent='Enregistrer';$('#f-cancel').hidden=false;
+  $('#sf').scrollIntoView()}
+
+function resetForm(){
+  editId=0;$('#sft').textContent='Ajouter une liste';
+  for(const i of ['name','url','user','pass'])$('#f-'+i).value='';
+  $('#f-type').value='0';$('#f-save').textContent='Ajouter';$('#f-cancel').hidden=true}
+
+$('#f-cancel').onclick=resetForm;
+$('#f-save').onclick=async()=>{
+  const b={name:$('#f-name').value,type:+$('#f-type').value,url:$('#f-url').value,user:$('#f-user').value,pass:$('#f-pass').value};
+  let ok;
+  if(editId){b.id=editId;ok=await act('/api/source/update',b)}else ok=await act('/api/source/add',b);
+  if(ok){resetForm();loadSources();poll()}};
+
+$('#f-up').onclick=()=>$('#f-file').click();
+$('#f-file').onchange=async()=>{
+  const f=$('#f-file').files[0];if(!f)return;
+  const name=$('#f-name').value||f.name.replace(/\.[^.]+$/,'');
+  $('#st').textContent='Envoi du fichier…';
+  try{
+    const r=await fetch('/api/upload?name='+encodeURIComponent(name)+(editId?'&sid='+editId:''),{method:'POST',headers:{'X-Token':tok},body:f});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||'Erreur '+r.status);
+    resetForm();loadSources();poll()
+  }catch(e){alert(e.message)}
+  $('#f-file').value=''};
+
+/* ---------------- Chaînes ---------------- */
+async function openCh(){
+  const sel=$('#c-src');sel.textContent='';
+  for(const s of SRC)sel.append(el('option',{value:s.id,textContent:s.name}));
+  if(!SRC.length){$('#c-info').textContent='Aucune liste';return}
+  if(!SRC.some(s=>s.id===S.sid))S.sid=SRC[0].id;
+  sel.value=S.sid;S.g='';
+  loadGroups();loadItems(true)}
+
+$('#c-src').onchange=e=>{S.sid=+e.target.value;S.g='';loadGroups();loadItems(true)};
+let tm;
+$('#c-q').oninput=e=>{clearTimeout(tm);tm=setTimeout(()=>{S.q=e.target.value.trim();loadItems(true)},350)};
+$('#c-only').onchange=e=>{S.only=e.target.value;loadItems(true)};
+$('#more').onclick=()=>loadItems(false);
+
+async function loadGroups(){
+  const a=await api('/api/groups?sid='+S.sid),box=$('#grp');
+  box.textContent='';
+  box.append(el('div',{cls:S.g===''?'sel':'',on:{click:()=>{S.g='';loadGroups();loadItems(true)}}},
+    el('span',{cls:'gn',textContent:'★ Toutes les chaînes'})));
+  for(const g of a){
+    box.append(el('div',{cls:S.g===g.n?'sel':'',on:{click:()=>{S.g=g.n;loadGroups();loadItems(true)}}},
+      el('span',{cls:'gn'+(g.h?' gh':''),textContent:g.n,title:g.n}),
+      el('span',{cls:'tag',textContent:g.c}),
+      el('button',{cls:'sec',textContent:g.h?'Afficher':'Masquer',on:{click:async e=>{
+        e.stopPropagation();
+        if(await act('/api/group_hide',{sid:S.sid,g:g.n,hide:!g.h}))loadGroups()}}})))}}
+
+async function loadItems(reset){
+  if(reset){S.off=0;S.sel.clear();$('#rows').textContent=''}
+  const u='/api/items?sid='+S.sid+'&g='+encodeURIComponent(S.g)+'&q='+encodeURIComponent(S.q)+'&only='+S.only+'&off='+S.off+'&lim=100';
+  const j=await api(u);
+  if(reset)S.total=j.total;
+  for(const r of j.rows)$('#rows').append(row(r));
+  S.off+=j.rows.length;
+  $('#more').hidden=S.off>=S.total;
+  $('#c-info').textContent=S.off+' / '+S.total+' chaînes'}
+
+function row(r){
+  const cb=el('input',{type:'checkbox',checked:S.sel.has(r.id),on:{change:e=>{if(e.target.checked)S.sel.add(r.id);else S.sel.delete(r.id)}}});
+  const nm=el('td',{cls:'nm',textContent:(r.f?'★ ':'')+r.n});
+  const fv=el('button',{cls:'sec',textContent:r.f?'★−':'★+',title:'Favori'});
+  const hd=el('button',{cls:'sec',textContent:r.h?'Afficher':'Masquer'});
+  const tr=el('tr',{cls:r.h?'hid':''},
+    el('td',0,cb),nm,el('td',{cls:'tag',textContent:r.g}),
+    el('td',0,
+      el('button',{cls:'sec',textContent:'▶',title:'Lire sur la TV',on:{click:()=>act('/api/play',{id:r.id})}}),' ',fv,' ',hd));
+  fv.onclick=async()=>{if(await act('/api/fav',{sid:S.sid,ids:[r.id],fav:!r.f})){r.f=!r.f;nm.textContent=(r.f?'★ ':'')+r.n;fv.textContent=r.f?'★−':'★+'}};
+  hd.onclick=async()=>{if(await act('/api/hide',{sid:S.sid,ids:[r.id],hide:!r.h})){r.h=!r.h;tr.className=r.h?'hid':'';hd.textContent=r.h?'Afficher':'Masquer'}};
+  return tr}
+
+$('#bar').onclick=async e=>{
+  const a=e.target.dataset.a;if(!a)return;
+  if(a==='selall'){$$('#rows input').forEach(c=>{if(!c.checked){c.checked=true;c.dispatchEvent(new Event('change'))}});return}
+  if(['hide','show','fav','unfav'].includes(a)){
+    const ids=[...S.sel];
+    if(!ids.length){alert('Aucune chaîne cochée');return}
+    const hideOp=a==='hide'||a==='show';
+    const b={sid:S.sid,ids};
+    if(hideOp)b.hide=a==='hide';else b.fav=a==='fav';
+    if(await act(hideOp?'/api/hide':'/api/fav',b))loadItems(true);
+    return}
+  const hide=a==='hideall';
+  if(!confirm((hide?'Masquer ':'Réafficher ')+S.total+' chaînes (tout le résultat) ?'))return;
+  if(await act('/api/hide_match',{sid:S.sid,g:S.g,q:S.q,only:S.only,hide}))loadItems(true)};
+
+/* ---------------- EPG + état ---------------- */
+$('#epg-go').onclick=async()=>{if(await act('/api/epg/refresh',{}))poll()};
+
+async function poll(){
+  clearTimeout(pt);
+  if(!tok)return;
+  try{
+    const s=await api('/api/status');
+    const busy=s.importing||s.epgRunning;
+    $('#st').textContent=s.importing?s.importMsg:(s.epgRunning?s.epgMsg:(s.importMsg||''));
+    $('#epg-st').textContent=s.epgMsg||'';
+    if(wasBusy&&!busy){loadSources();if(!$('#t-ch').hidden){loadGroups();loadItems(true)}}
+    wasBusy=busy;
+    pt=setTimeout(poll,busy?1200:4000)
+  }catch(e){if(tok){$('#st').textContent='Hors ligne…';pt=setTimeout(poll,4000)}}}
+
+if(tok)api('/api/status').then(showApp).catch(showLogin);else showLogin();
+</script></body></html>

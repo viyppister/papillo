@@ -46,6 +46,12 @@
         android:paddingBottom="12dp"
         android:textColor="@color/muted" android:textSize="14sp" />
 
+    <TextView
+        android:id="@+id/web_status"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingBottom="12dp"
+        android:textColor="@color/accent_light" android:textSize="14sp" />
+
     <LinearLayout
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal">
@@ -66,5 +72,11 @@
             android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
             android:text="Reprise auto" />
+
+        <Button
+            android:id="@+id/btn_web"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:text="Web" />
     </LinearLayout>
 </LinearLayout>

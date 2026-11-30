@@ -68,7 +68,45 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("auto", !prefs.getBoolean("auto", true)).apply()
             label()
         }
+        // Interface web (désactivée par défaut)
+        val webBtn = findViewById<Button>(R.id.btn_web)
+        val webStatus = findViewById<TextView>(R.id.web_status)
+        fun webLabel() {
+            webBtn.text = "Web : " + (if (Web.running) "OUI" else "NON")
+            webStatus.text = if (Web.running) "Interface web :  http://" + Web.ip() + ":" + Web.PORT + "     PIN : " + Web.pin() else ""
+        }
+        if (prefs.getBoolean("web", false)) {
+            try {
+                val saved = prefs.getString("pin", null)
+                val pin = if (saved != null) saved else Web.newPin()
+                prefs.edit().putString("pin", pin).apply()
+                Web.start(this, pin)
+            } catch (t: Throwable) {
+            }
+        }
+        webLabel()
+        webBtn.setOnClickListener {
+            if (Web.running) {
+                Web.stop()
+                prefs.edit().putBoolean("web", false).apply()
+            } else {
+                val pin = Web.newPin()
+                prefs.edit().putBoolean("web", true).putString("pin", pin).apply()
+                try {
+                    Web.start(this, pin)
+                } catch (t: Throwable) {
+                    Toast.makeText(this, "Serveur web impossible : " + t.message, Toast.LENGTH_LONG).show()
+                }
+            }
+            webLabel()
+        }
+
         if (b == null && prefs.getBoolean("auto", true)) resume(prefs)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::db.isInitialized) refresh()
     }
 
     override fun onDestroy() { super.onDestroy(); io.shutdown() }

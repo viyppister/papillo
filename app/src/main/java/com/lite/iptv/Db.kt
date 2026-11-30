@@ -260,6 +260,150 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 4) {
         return true
     }
 
+    // ------------------------------------------------------------------ Interface web
+    class Row(val id: Long, val name: String, val grp: String, val fav: Boolean, val hid: Boolean)
+
+    @Synchronized
+    fun itemCount(sid: Long): Int {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM items WHERE sid=?", arrayOf(sid.toString())).use {
+            return if (it.moveToFirst()) it.getInt(0) else 0
+        }
+    }
+
+    /** type = -1 : inchangé ; pass = null : inchangé. */
+    @Synchronized
+    fun updateSource(id: Long, name: String, url: String, user: String, pass: String?, type: Int = -1) {
+        val cv = ContentValues()
+        cv.put("name", name.ifEmpty { "Liste" })
+        cv.put("url", url)
+        cv.put("user", user)
+        if (pass != null) cv.put("pass", pass)
+        if (type >= 0) cv.put("type", type)
+        writableDatabase.update("sources", cv, "id=?", arrayOf(id.toString()))
+    }
+
+    @Synchronized
+    fun groupCounts(sid: Long): List<Triple<String, Int, Boolean>> {
+        val r = ArrayList<Triple<String, Int, Boolean>>()
+        readableDatabase.rawQuery(
+            "SELECT grp, COUNT(*), EXISTS(SELECT 1 FROM hgrp g WHERE g.sid=? AND g.grp=items.grp) FROM items WHERE sid=? GROUP BY grp ORDER BY grp",
+            arrayOf(sid.toString(), sid.toString())
+        ).use {
+            while (it.moveToNext()) r.add(Triple(it.getString(0) ?: "", it.getInt(1), it.getInt(2) != 0))
+        }
+        return r
+    }
+
+    private fun webWhere(sid: Long, group: String?, q: String, only: String, args: ArrayList<String>): String {
+        val sb = StringBuilder("FROM items WHERE items.sid=?")
+        args.add(sid.toString())
+        if (group != null) { sb.append(" AND items.grp=?"); args.add(group) }
+        if (q.isNotEmpty()) { sb.append(" AND items.name LIKE ?"); args.add("%$q%") }
+        when (only) {
+            "fav" -> sb.append(" AND EXISTS(SELECT 1 FROM favs f WHERE f.sid=items.sid AND f.url=items.url)")
+            "hid" -> sb.append(" AND EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url)")
+        }
+        return sb.toString()
+    }
+
+    @Synchronized
+    fun webCount(sid: Long, group: String?, q: String, only: String): Int {
+        val args = ArrayList<String>()
+        val sql = "SELECT COUNT(*) " + webWhere(sid, group, q, only, args)
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use {
+            return if (it.moveToFirst()) it.getInt(0) else 0
+        }
+    }
+
+    @Synchronized
+    fun webItems(sid: Long, group: String?, q: String, only: String, limit: Int, offset: Int): List<Row> {
+        val args = ArrayList<String>()
+        val w = webWhere(sid, group, q, only, args)
+        val sql = "SELECT items.id, items.name, items.grp, " +
+            "EXISTS(SELECT 1 FROM favs f WHERE f.sid=items.sid AND f.url=items.url), " +
+            "EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url) " +
+            w + " ORDER BY items.id LIMIT $limit OFFSET $offset"
+        val r = ArrayList<Row>(limit)
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use {
+            while (it.moveToNext()) r.add(Row(it.getLong(0), it.getString(1) ?: "", it.getString(2) ?: "", it.getInt(3) != 0, it.getInt(4) != 0))
+        }
+        return r
+    }
+
+    @Synchronized
+    fun setHidden(sid: Long, ids: List<Long>, hide: Boolean) {
+        if (ids.isEmpty()) return
+        val l = ids.joinToString(",")
+        val d = writableDatabase
+        if (hide) {
+            d.execSQL("INSERT INTO hid(sid,url) SELECT DISTINCT sid,url FROM items WHERE sid=$sid AND id IN ($l) AND NOT EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url)")
+        } else {
+            d.execSQL("DELETE FROM hid WHERE sid=$sid AND url IN (SELECT url FROM items WHERE sid=$sid AND id IN ($l))")
+        }
+    }
+
+    /** Masque / réaffiche d'un coup tout le résultat d'un filtre (groupe, recherche, vue). */
+    @Synchronized
+    fun setHiddenMatch(sid: Long, group: String?, q: String, only: String, hide: Boolean): Int {
+        val args = ArrayList<String>()
+        val w = webWhere(sid, group, q, only, args)
+        val bind = ArrayList<String>()
+        val sql: String
+        if (hide) {
+            sql = "INSERT INTO hid(sid,url) SELECT DISTINCT items.sid,items.url $w AND NOT EXISTS(SELECT 1 FROM hid h2 WHERE h2.sid=items.sid AND h2.url=items.url)"
+            bind.addAll(args)
+        } else {
+            sql = "DELETE FROM hid WHERE sid=? AND url IN (SELECT items.url $w)"
+            bind.add(sid.toString())
+            bind.addAll(args)
+        }
+        val st = writableDatabase.compileStatement(sql)
+        for (i in bind.indices) st.bindString(i + 1, bind[i])
+        return st.executeUpdateDelete()
+    }
+
+    @Synchronized
+    fun setFav(sid: Long, ids: List<Long>, fav: Boolean) {
+        if (ids.isEmpty()) return
+        val l = ids.joinToString(",")
+        val d = writableDatabase
+        if (fav) {
+            d.execSQL("INSERT INTO favs(sid,grp,name,logo,url,tvg) SELECT sid,grp,name,logo,url,tvg FROM items WHERE sid=$sid AND id IN ($l) AND NOT EXISTS(SELECT 1 FROM favs f WHERE f.sid=items.sid AND f.url=items.url)")
+        } else {
+            d.execSQL("DELETE FROM favs WHERE sid=$sid AND url IN (SELECT url FROM items WHERE sid=$sid AND id IN ($l))")
+        }
+    }
+
+    @Synchronized
+    fun setGroupHidden(sid: Long, grp: String, hide: Boolean) {
+        if (hide) {
+            hideGroup(sid, grp)
+        } else {
+            writableDatabase.delete("hgrp", "sid=? AND grp=?", arrayOf(sid.toString(), grp))
+        }
+    }
+
+    @Synchronized
+    fun itemById(id: Long): Pair<Long, Item>? {
+        readableDatabase.rawQuery("SELECT sid,name,logo,url,grp,tvg FROM items WHERE id=?", arrayOf(id.toString())).use {
+            return if (it.moveToFirst()) Pair(
+                it.getLong(0),
+                Item(it.getString(1) ?: "", it.getString(2) ?: "", it.getString(3) ?: "", it.getString(4) ?: "", it.getString(5) ?: "")
+            ) else null
+        }
+    }
+
+    /** Position de la chaîne dans la liste « Tout » (chaînes et groupes masqués exclus) pour le zapping. */
+    @Synchronized
+    fun positionOf(sid: Long, id: Long): Int {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM items WHERE sid=? AND id<? AND NOT EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url) AND grp NOT IN (SELECT grp FROM hgrp WHERE sid=?)",
+            arrayOf(sid.toString(), id.toString(), sid.toString())
+        ).use {
+            return if (it.moveToFirst()) it.getInt(0) else 0
+        }
+    }
+
     // ------------------------------------------------------------------------ EPG
     @Synchronized
     fun epgCount(): Int {
