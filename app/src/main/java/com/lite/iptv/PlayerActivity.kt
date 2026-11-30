@@ -487,7 +487,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (retries++ < 3) {
                     p.prepare()
                 } else {
-                    Toast.makeText(this@PlayerActivity, "Lecture impossible : ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@PlayerActivity, "Lecture impossible : ${error.errorCodeName}" + (if (Net.cfg().enabled) " (proxy activé : vérifie l'adresse)" else ""), Toast.LENGTH_LONG).show()
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {

@@ -52,8 +52,24 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_add).setOnClickListener { showAdd() }
         // Bouton Proxy à côté de « Ajouter une liste » (à styler plus tard)
         (findViewById<Button>(R.id.btn_add).parent as ViewGroup).let { row ->
-            val px = Button(this).apply { text = "Proxy"; setOnClickListener { showProxy() } }
-            row.addView(px, row.indexOfChild(findViewById<Button>(R.id.btn_add)) + 1)
+            val add = findViewById<Button>(R.id.btn_add)
+            val px = Button(this)
+            // Même apparence que « Ajouter une liste » (thème orangé de l'app)
+            px.background = add.background?.constantState?.newDrawable()?.mutate() ?: add.background
+            px.setTextColor(add.textColors)
+            px.textSize = add.textSize / resources.displayMetrics.scaledDensity
+            px.typeface = add.typeface
+            px.setPadding(add.paddingLeft, add.paddingTop, add.paddingRight, add.paddingBottom)
+            px.minHeight = add.minHeight
+            px.minimumWidth = add.minimumWidth
+            px.layoutParams = add.layoutParams
+            fun lbl() {
+                val c = Net.cfg()
+                px.text = if (c.enabled) "Proxy : OUI" else "Proxy : NON"
+            }
+            lbl()
+            px.setOnClickListener { showProxy { lbl() } }
+            row.addView(px, row.indexOfChild(add) + 1)
         }
         list.setOnItemClickListener { _, _, pos, _ -> showActions(sources[pos]) }
         refresh()
@@ -140,7 +156,7 @@ class MainActivity : AppCompatActivity() {
         if (sources.isEmpty()) status.text = "Aucune liste. Appuyez sur « Ajouter une liste »."
     }
 
-    private fun showProxy() {
+    private fun showProxy(after: () -> Unit = {}) {
         val c = Net.cfg()
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -174,6 +190,7 @@ class MainActivity : AppCompatActivity() {
                     user.text.toString().trim(), pass.text.toString()
                 ))
                 status.text = if (on.isChecked) "Proxy activé : ${host.text}:${port.text}" else "Proxy désactivé"
+                after()
             }
             .show()
     }
