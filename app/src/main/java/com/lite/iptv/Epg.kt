@@ -29,10 +29,7 @@ object Epg {
 
     @Volatile var running = false
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val http get() = Net.client()
 
     // -------------------------------------------------------------- Normalisation
     private val marks = Regex("\\p{Mn}+")

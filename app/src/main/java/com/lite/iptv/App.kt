@@ -9,6 +9,7 @@ import coil.memory.MemoryCache
 class App : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        Net.init(this)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try { java.io.File(filesDir, "crash.txt").writeText(android.util.Log.getStackTraceString(e)) } catch (_: Throwable) {}
@@ -18,6 +19,7 @@ class App : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.08).build() }
+        .okHttpClient { Net.client() }
         .allowRgb565(true)
         .crossfade(false)
         .respectCacheHeaders(false)

@@ -1,0 +1,79 @@
+package com.lite.iptv
+
+import android.content.Context
+import okhttp3.Credentials
+import okhttp3.OkHttpClient
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+
+/**
+ * Point unique du réseau : listes, EPG, logos et flux passent tous par ici.
+ * Proxy activé + configuration invalide = exception (jamais de connexion directe).
+ */
+object Net {
+    private const val PREFS = "proxy"
+    private lateinit var app: Context
+    @Volatile private var cached: OkHttpClient? = null
+
+    class Cfg(
+        val enabled: Boolean, val type: String, val host: String,
+        val port: Int, val user: String, val pass: String
+    )
+
+    fun init(ctx: Context) { app = ctx.applicationContext }
+
+    fun cfg(): Cfg {
+        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return Cfg(
+            p.getBoolean("on", false),
+            p.getString("type", "http") ?: "http",
+            p.getString("host", "") ?: "",
+            p.getInt("port", 0),
+            p.getString("user", "") ?: "",
+            p.getString("pass", "") ?: ""
+        )
+    }
+
+    fun save(c: Cfg) {
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("on", c.enabled)
+            .putString("type", c.type)
+            .putString("host", c.host)
+            .putInt("port", c.port)
+            .putString("user", c.user)
+            .putString("pass", c.pass)
+            .apply()
+        cached = null
+    }
+
+    /** Client HTTP partagé. Lève IllegalArgumentException si le proxy est activé mais incomplet. */
+    fun client(): OkHttpClient {
+        cached?.let { return it }
+        synchronized(this) {
+            cached?.let { return it }
+            val b = OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+            val c = cfg()
+            if (c.enabled) {
+                require(c.host.isNotBlank() && c.port in 1..65535) {
+                    "Proxy activé mais adresse ou port invalide"
+                }
+                val socks = c.type == "socks5"
+                require(!(socks && c.user.isNotEmpty())) {
+                    "SOCKS5 avec identifiant non pris en charge"
+                }
+                val type = if (socks) Proxy.Type.SOCKS else Proxy.Type.HTTP
+                b.proxy(Proxy(type, InetSocketAddress.createUnresolved(c.host, c.port)))
+                if (!socks && c.user.isNotEmpty()) {
+                    val cred = Credentials.basic(c.user, c.pass)
+                    b.proxyAuthenticator { _, r ->
+                        r.request.newBuilder().header("Proxy-Authorization", cred).build()
+                    }
+                }
+            }
+            return b.build().also { cached = it }
+        }
+    }
+}

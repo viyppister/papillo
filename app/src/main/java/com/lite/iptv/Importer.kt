@@ -23,10 +23,7 @@ object Importer {
     private const val BATCH = 500
     private const val UA = "VLC/3.0.20 LibVLC/3.0.20"
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .build()
+    private val http get() = Net.client()
 
     private fun open(ctx: Context, url: String): InputStream = when {
         url.startsWith("content://") -> ctx.contentResolver.openInputStream(Uri.parse(url)) ?: throw IOException("Fichier illisible")

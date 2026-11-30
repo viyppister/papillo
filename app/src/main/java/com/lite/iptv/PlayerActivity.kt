@@ -17,6 +17,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -460,11 +461,13 @@ class PlayerActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ Lecteur
     private fun start() {
-        val http = DefaultHttpDataSource.Factory()
+        val okClient = try { Net.client() } catch (e: IllegalArgumentException) {
+            Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        val http = OkHttpDataSource.Factory(okClient)
             .setUserAgent("VLC/3.0.20 LibVLC/3.0.20")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(20000)
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(10000, 25000, 2000, 4000)

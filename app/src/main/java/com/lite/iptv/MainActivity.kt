@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -49,6 +50,11 @@ class MainActivity : AppCompatActivity() {
         list = findViewById(R.id.list)
         status = findViewById(R.id.status)
         findViewById<Button>(R.id.btn_add).setOnClickListener { showAdd() }
+        // Bouton Proxy à côté de « Ajouter une liste » (à styler plus tard)
+        (findViewById<Button>(R.id.btn_add).parent as ViewGroup).let { row ->
+            val px = Button(this).apply { text = "Proxy"; setOnClickListener { showProxy() } }
+            row.addView(px, row.indexOfChild(findViewById<Button>(R.id.btn_add)) + 1)
+        }
         list.setOnItemClickListener { _, _, pos, _ -> showActions(sources[pos]) }
         refresh()
 
@@ -132,6 +138,44 @@ class MainActivity : AppCompatActivity() {
         sources = db.sources()
         list.adapter = ArrayAdapter(this, R.layout.row_source, sources.map { it.name })
         if (sources.isEmpty()) status.text = "Aucune liste. Appuyez sur « Ajouter une liste »."
+    }
+
+    private fun showProxy() {
+        val c = Net.cfg()
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+        }
+        fun field(hint: String, value: String, numeric: Boolean = false) = EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            inputType = if (numeric) android.text.InputType.TYPE_CLASS_NUMBER
+                        else android.text.InputType.TYPE_CLASS_TEXT
+        }
+        val on = android.widget.CheckBox(this).apply {
+            text = "Proxy activé (tout le trafic)"; isChecked = c.enabled
+        }
+        val type = field("Type : http, https ou socks5", c.type)
+        val host = field("Adresse (IP ou nom)", c.host)
+        val port = field("Port", if (c.port > 0) c.port.toString() else "", true)
+        val user = field("Identifiant (optionnel, HTTP/HTTPS)", c.user)
+        val pass = field("Mot de passe (optionnel)", c.pass)
+        for (v in listOf<android.view.View>(on, type, host, port, user, pass)) box.addView(v)
+        AlertDialog.Builder(this)
+            .setTitle("Proxy")
+            .setView(box)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                val t = type.text.toString().trim().lowercase()
+                val kind = when (t) { "socks5" -> "socks5"; "https" -> "https"; else -> "http" }
+                Net.save(Net.Cfg(
+                    on.isChecked, kind, host.text.toString().trim(),
+                    port.text.toString().trim().toIntOrNull() ?: 0,
+                    user.text.toString().trim(), pass.text.toString()
+                ))
+                status.text = if (on.isChecked) "Proxy activé : ${host.text}:${port.text}" else "Proxy désactivé"
+            }
+            .show()
     }
 
     private fun showAdd() {
