@@ -50,7 +50,7 @@ form.card{background:var(--sf);border-radius:12px;padding:14px;margin-top:16px;d
 
 <div id="app" hidden>
   <header><h1>&#129419; papillo</h1>
-    <nav><button data-t="src">Listes</button><button class="sec" data-t="ch">Chaînes</button><button class="sec" data-t="epg">EPG</button></nav>
+    <nav><button data-t="src">Listes</button><button class="sec" data-t="ch">Chaînes</button><button class="sec" data-t="epg">EPG</button><button class="sec" id="shot-go" type="button">📷 Capture TV</button></nav>
     <span id="st" class="mu"></span></header>
   <main>
     <section id="t-src">
@@ -101,6 +101,11 @@ form.card{background:var(--sf);border-radius:12px;padding:14px;margin-top:16px;d
       <p id="epg-st"></p>
     </section>
   </main>
+  <div id="shotbox" class="card" hidden>
+    <div class="row"><button id="shot-dl" type="button">Télécharger</button>
+      <button class="sec" id="shot-x" type="button">Fermer</button></div>
+    <img id="shotimg" alt="Capture TV" style="max-width:100%;border-radius:8px">
+  </div>
 </div>
 
 <script>
@@ -277,4 +282,18 @@ async function poll(){
   }catch(e){if(tok){$('#st').textContent='Hors ligne…';pt=setTimeout(poll,4000)}}}
 
 if(tok)api('/api/status').then(showApp).catch(showLogin);else showLogin();
+$('#shot-go').onclick=async()=>{
+  try{
+    const r=await fetch('/api/screenshot',{headers:{'X-Token':tok}});
+    if(r.status===401){showLogin();return}
+    if(!r.ok){const j=await r.json().catch(()=>({}));alert(j.error||'Capture impossible');return}
+    const b=await r.blob();
+    if(window._shotUrl)URL.revokeObjectURL(window._shotUrl);
+    window._shotUrl=URL.createObjectURL(b);
+    $('#shotimg').src=window._shotUrl;
+    $('#shot-dl').onclick=()=>{const a=document.createElement('a');a.href=window._shotUrl;a.download='papillo-'+Date.now()+'.jpg';a.click()};
+    $('#shotbox').hidden=false;
+  }catch(e){alert(e.message)}
+};
+$('#shot-x').onclick=()=>{$('#shotbox').hidden=true};
 </script></body></html>

@@ -1,6 +1,18 @@
 package com.lite.iptv
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import android.content.Intent
 import android.os.Process
 import org.json.JSONArray
@@ -107,6 +119,44 @@ object Web {
     }
 
     // ----------------------------------------------------------------- HTTP
+    // ------------------------------------------------------------ Capture écran
+    @Volatile private var top: WeakReference<Activity>? = null
+
+    /** Suit l'activité au premier plan, pour la capture. */
+    val tracker = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(a: Activity) { top = WeakReference(a) }
+        override fun onActivityPaused(a: Activity) { if (top?.get() === a) top = null }
+        override fun onActivityCreated(a: Activity, b: Bundle?) {}
+        override fun onActivityStarted(a: Activity) {}
+        override fun onActivityStopped(a: Activity) {}
+        override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+        override fun onActivityDestroyed(a: Activity) {}
+    }
+
+    /** Capture la fenêtre Papillo au premier plan, en JPEG. Null si rien n'est visible. */
+    fun capture(): ByteArray? {
+        val act = top?.get() ?: return null
+        if (act.isFinishing || act.isDestroyed) return null
+        val win = act.window ?: return null
+        val dv = win.decorView
+        if (dv.width <= 0 || dv.height <= 0) return null
+        val bmp = Bitmap.createBitmap(dv.width, dv.height, Bitmap.Config.ARGB_8888)
+        try {
+            val latch = CountDownLatch(1)
+            val res = AtomicInteger(-1)
+            PixelCopy.request(win, bmp, PixelCopy.OnPixelCopyFinishedListener { code ->
+                res.set(code)
+                latch.countDown()
+            }, Handler(Looper.getMainLooper()))
+            if (!latch.await(4, TimeUnit.SECONDS) || res.get() != PixelCopy.SUCCESS) return null
+            val out = ByteArrayOutputStream(256 * 1024)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            return out.toByteArray()
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     private fun readLine(i: InputStream): String? {
         val sb = StringBuilder()
         while (true) {
@@ -355,6 +405,11 @@ object Web {
                 ok(out)
             }
             "/api/play" -> play(body, out)
+            "/api/screenshot" -> {
+                val jpg = capture()
+                if (jpg == null) err(out, 409, "Aucun écran à capturer : ouvrez l'app sur la TV")
+                else send(out, 200, "image/jpeg", jpg)
+            }
             else -> err(out, 404, "Introuvable")
         }
     }
