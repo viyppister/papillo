@@ -474,6 +474,31 @@ object Web {
                 ok(out)
             }
             "/api/play" -> play(body, out)
+            "/api/proxy" -> if (method == "GET") {
+                val c = Net.cfg()
+                json(out, 200, JSONObject().put("host", c.host).put("port", c.port).put("type", c.type)
+                    .put("user", c.user).put("hasPass", c.pass.isNotEmpty()).put("active", c.enabled))
+            } else {
+                val h = body.optString("host").trim()
+                val p = body.optInt("port", 0)
+                val t = body.optString("type", "http").trim().lowercase()
+                val u = body.optString("user").trim()
+                if (h.isNotEmpty() && p !in 1..65535) { err(out, 400, "Port invalide"); return }
+                if (h.isNotEmpty() && t !in setOf("http", "https", "socks5")) { err(out, 400, "Type inconnu"); return }
+                if (t == "socks5" && u.isNotEmpty()) { err(out, 400, "SOCKS5 avec identifiant non pris en charge"); return }
+                val old = Net.cfg()
+                val pass = when {
+                    body.optBoolean("nopass") -> ""
+                    body.has("pass") && body.optString("pass").isNotEmpty() -> body.optString("pass")
+                    else -> old.pass
+                }
+                Net.save(Net.Cfg(h.isNotEmpty(), t, h, p, u, pass))
+                ok(out)
+            }
+            "/api/proxy/clear" -> {
+                Net.save(Net.Cfg(false, "http", "", 0, "", ""))
+                ok(out)
+            }
             "/api/screenshot" -> {
                 val jpg = capture()
                 if (jpg == null) err(out, 409, "Aucun écran à capturer : ouvrez l'app sur la TV")

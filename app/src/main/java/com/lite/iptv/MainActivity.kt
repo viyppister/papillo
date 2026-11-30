@@ -169,7 +169,7 @@ class MainActivity : AppCompatActivity() {
                         else android.text.InputType.TYPE_CLASS_TEXT
         }
         val on = android.widget.CheckBox(this).apply {
-            text = "Proxy activé (tout le trafic)"; isChecked = c.enabled
+            text = "Proxy activé (tout le trafic)"; isChecked = true; visibility = android.view.View.GONE
         }
         val type = field("Type : http, https ou socks5", c.type)
         val host = field("Adresse (IP ou nom)", c.host)

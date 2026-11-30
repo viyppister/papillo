@@ -70,6 +70,20 @@ form.card{background:var(--sf);border-radius:12px;padding:14px;margin-top:16px;d
           <input type="file" id="f-file" hidden>
         </div>
       </form>
+      <div class="card" id="pxf" style="margin-top:16px">
+        <h3 style="grid-column:1/-1;margin:0">Proxy (tout le trafic)</h3>
+        <p class="mu" id="px-st" style="grid-column:1/-1"></p>
+        <select id="px-type"><option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option></select>
+        <input id="px-host" placeholder="Adresse (IP ou nom)">
+        <input id="px-port" placeholder="Port" inputmode="numeric">
+        <input id="px-user" placeholder="Utilisateur (optionnel, pas SOCKS5)">
+        <input id="px-pass" type="password" placeholder="Mot de passe (vide = inchangé)">
+        <div class="row" style="grid-column:1/-1">
+          <button id="px-save" type="button">Enregistrer le proxy</button>
+          <button class="sec" id="px-nopass" type="button">Effacer le mot de passe</button>
+          <button class="dg" id="px-clear" type="button">Supprimer le proxy</button>
+        </div>
+      </div>
     </section>
 
     <section id="t-ch" hidden>
@@ -133,7 +147,7 @@ async function api(path,body){
 async function act(p,b){try{await api(p,b);return true}catch(e){alert(e.message);return false}}
 
 function showLogin(){$('#login').hidden=false;$('#app').hidden=true}
-function showApp(){$('#login').hidden=true;$('#app').hidden=false;loadSources();poll()}
+function showApp(){$('#login').hidden=true;$('#app').hidden=false;loadSources();poll();pxLoad()}
 
 $('#go').onclick=async()=>{
   try{const j=await api('/api/login',{pin:$('#pin').value});tok=j.token;sessionStorage.setItem('t',tok);$('#lerr').textContent='';showApp()}
@@ -296,4 +310,27 @@ $('#shot-go').onclick=async()=>{
   }catch(e){alert(e.message)}
 };
 $('#shot-x').onclick=()=>{$('#shotbox').hidden=true};
+async function pxLoad(){
+  try{
+    const c=await api('/api/proxy');
+    $('#px-type').value=c.type;$('#px-host').value=c.host;$('#px-port').value=c.port||'';
+    $('#px-user').value=c.user;$('#px-pass').value='';
+    $('#px-st').textContent=c.active
+      ?'Actif : '+c.host+':'+c.port+' ('+c.type+')'+(c.hasPass?', mot de passe enregistré':'')
+      :'Aucun proxy : connexion directe';
+  }catch(e){}
+}
+$('#px-save').onclick=async()=>{
+  const b={type:$('#px-type').value,host:$('#px-host').value.trim(),
+    port:parseInt($('#px-port').value,10)||0,user:$('#px-user').value.trim()};
+  const p=$('#px-pass').value; if(p) b.pass=p;
+  if(await act('/api/proxy',b)){alert('Proxy enregistré');pxLoad()}
+};
+$('#px-nopass').onclick=async()=>{
+  if(await act('/api/proxy',{nopass:true,host:$('#px-host').value.trim(),
+    port:parseInt($('#px-port').value,10)||0,type:$('#px-type').value,user:$('#px-user').value.trim()}))pxLoad()
+};
+$('#px-clear').onclick=async()=>{
+  if(confirm('Supprimer le proxy ? Tout le trafic repassera en direct.')&&await act('/api/proxy/clear',{}))pxLoad()
+};
 </script></body></html>

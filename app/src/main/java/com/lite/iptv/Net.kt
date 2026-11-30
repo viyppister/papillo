@@ -26,7 +26,7 @@ object Net {
     fun cfg(): Cfg {
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return Cfg(
-            p.getBoolean("on", false),
+            p.getString("host", "")?.isNotBlank() == true && p.getInt("port", 0) in 1..65535,
             p.getString("type", "http") ?: "http",
             p.getString("host", "") ?: "",
             p.getInt("port", 0),
