@@ -134,12 +134,28 @@ object Web {
     }
 
     /** Capture la fenêtre Papillo au premier plan, en JPEG. Null si rien n'est visible. */
+    private fun findTexture(v: android.view.View): android.view.TextureView? {
+        if (v is android.view.TextureView && v.isAvailable && v.isShown) return v
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) findTexture(v.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    private fun toJpeg(b: Bitmap): ByteArray {
+        val o = ByteArrayOutputStream(256 * 1024)
+        b.compress(Bitmap.CompressFormat.JPEG, 85, o)
+        return o.toByteArray()
+    }
+
+    /** Si une vidéo est affichée, son image est lue directement (PixelCopy ne la voit pas). */
     fun capture(): ByteArray? {
         val act = top?.get() ?: return null
         if (act.isFinishing || act.isDestroyed) return null
         val win = act.window ?: return null
         val dv = win.decorView
         if (dv.width <= 0 || dv.height <= 0) return null
+        findTexture(dv)?.let { tv -> tv.bitmap?.let { return toJpeg(it) } }
         val bmp = Bitmap.createBitmap(dv.width, dv.height, Bitmap.Config.ARGB_8888)
         try {
             val latch = CountDownLatch(1)
