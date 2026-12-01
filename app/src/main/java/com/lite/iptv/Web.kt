@@ -474,6 +474,10 @@ object Web {
                 ok(out)
             }
             "/api/play" -> play(body, out)
+            "/api/move" -> {
+                val moved = db.moveItem(body.optLong("sid"), body.optLong("id"), body.optBoolean("up"))
+                if (moved) ok(out) else err(out, 409, "Impossible de déplacer : déjà en bout de groupe")
+            }
             "/api/proxy" -> if (method == "GET") {
                 val c = Net.cfg()
                 json(out, 200, JSONObject().put("host", c.host).put("port", c.port).put("type", c.type)

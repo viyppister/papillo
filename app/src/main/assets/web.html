@@ -264,7 +264,7 @@ function row(r){
   const tr=el('tr',{cls:r.h?'hid':''},
     el('td',0,cb),nm,el('td',{cls:'tag',textContent:r.g}),
     el('td',0,
-      el('button',{cls:'sec',textContent:'▶',title:'Lire sur la TV',on:{click:()=>act('/api/play',{id:r.id})}}),' ',fv,' ',hd));
+      el('button',{cls:'sec',textContent:'▲',title:'Monter dans le groupe',on:{click:()=>mv(r.id,true)}}),' ',el('button',{cls:'sec',textContent:'▼',title:'Descendre dans le groupe',on:{click:()=>mv(r.id,false)}}),' ',el('button',{cls:'sec',textContent:'▶',title:'Lire sur la TV',on:{click:()=>act('/api/play',{id:r.id})}}),' ',fv,' ',hd));
   fv.onclick=async()=>{if(await act('/api/fav',{sid:S.sid,ids:[r.id],fav:!r.f})){r.f=!r.f;nm.textContent=(r.f?'★ ':'')+r.n;fv.textContent=r.f?'★−':'★+'}};
   hd.onclick=async()=>{if(await act('/api/hide',{sid:S.sid,ids:[r.id],hide:!r.h})){r.h=!r.h;tr.className=r.h?'hid':'';hd.textContent=r.h?'Afficher':'Masquer'}};
   return tr}
@@ -347,4 +347,8 @@ $('#px-setpin').onclick=async()=>{
     $('#px-newpin').value='';$('#px-ppin').value='';pxLoad()
   }
 };
+async function mv(id,up){
+  if(!S.g||S.q){alert('Choisissez un groupe (sans recherche) pour déplacer');return}
+  if(await act('/api/move',{sid:S.sid,id:id,up:up}))loadItems(true)
+}
 </script></body></html>

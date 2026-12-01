@@ -13,7 +13,7 @@ class Prog(val ch: String, val start: Long, val stop: Long, val title: String)
  * Chaînes, favoris et EPG stockés dans SQLite (disque) : la RAM reste constante.
  * Mode WAL activé : la lecture reste fluide pendant l'import de l'EPG.
  */
-class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 5) {
+class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 6) {
 
     companion object {
         /** Nom du groupe virtuel des favoris. */
@@ -27,7 +27,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 5) {
 
     override fun onCreate(d: SQLiteDatabase) {
         d.execSQL("CREATE TABLE sources(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,type INTEGER,url TEXT,user TEXT,pass TEXT)")
-        d.execSQL("CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT,sid INTEGER,grp TEXT,name TEXT,logo TEXT,url TEXT,tvg TEXT DEFAULT '')")
+        d.execSQL("CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT,sid INTEGER,grp TEXT,name TEXT,logo TEXT,url TEXT,tvg TEXT DEFAULT '',ord INTEGER)")
         d.execSQL("CREATE INDEX idx_items ON items(sid,grp)")
         createEpg(d)
         createFav(d)
@@ -67,6 +67,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 5) {
         if (o < 3) createFav(d)
         if (o < 4) createHide(d)
         if (o < 5) createLock(d)
+        if (o < 6) { try { d.execSQL("ALTER TABLE items ADD COLUMN ord INTEGER") } catch (_: Exception) {} }
     }
 
     // ------------------------------------------------------------ Sources / chaînes
@@ -201,7 +202,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 5) {
     @Synchronized
     fun items(sid: Long, group: String?, q: String, limit: Int, offset: Int): List<Item> {
         val args = ArrayList<String>()
-        val sql = "SELECT name,logo,url,grp,tvg " + from(sid, group, q, args) + " ORDER BY id LIMIT $limit OFFSET $offset"
+        val sql = "SELECT name,logo,url,grp,tvg " + from(sid, group, q, args) + (if (group == FAV) " ORDER BY id" else " ORDER BY COALESCE(ord,id),id") + " LIMIT $limit OFFSET $offset"
         val r = ArrayList<Item>(minOf(limit, 1000))
         readableDatabase.rawQuery(sql, args.toTypedArray()).use {
             while (it.moveToNext()) r += Item(
@@ -284,6 +285,38 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 5) {
         return true
     }
 
+    /** Déplace une chaîne d'un cran dans son groupe (échange d'ordre avec la voisine). */
+    @Synchronized
+    fun moveItem(sid: Long, id: Long, up: Boolean): Boolean {
+        val d = writableDatabase
+        val cur = d.rawQuery(
+            "SELECT grp, COALESCE(ord,id) FROM items WHERE id=? AND sid=?",
+            arrayOf(id.toString(), sid.toString())
+        ).use {
+            if (!it.moveToFirst()) return false
+            Pair(it.getString(0) ?: "", it.getLong(1))
+        }
+        val op = if (up) "<" else ">"
+        val dir = if (up) "DESC" else "ASC"
+        // Valeur numérique écrite dans le SQL : pas de comparaison nombre/texte
+        val nb = d.rawQuery(
+            "SELECT id, COALESCE(ord,id) FROM items WHERE sid=? AND grp=? AND COALESCE(ord,id) $op ${cur.second} ORDER BY COALESCE(ord,id) $dir LIMIT 1",
+            arrayOf(sid.toString(), cur.first)
+        ).use {
+            if (!it.moveToFirst()) return false
+            Pair(it.getLong(0), it.getLong(1))
+        }
+        d.beginTransaction()
+        try {
+            d.execSQL("UPDATE items SET ord=? WHERE id=?", arrayOf<Any>(nb.second, id))
+            d.execSQL("UPDATE items SET ord=? WHERE id=?", arrayOf<Any>(cur.second, nb.first))
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+        return true
+    }
+
     // ------------------------------------------------------------------ Interface web
     class Row(val id: Long, val name: String, val grp: String, val fav: Boolean, val hid: Boolean)
 
@@ -346,7 +379,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 5) {
         val sql = "SELECT items.id, items.name, items.grp, " +
             "EXISTS(SELECT 1 FROM favs f WHERE f.sid=items.sid AND f.url=items.url), " +
             "EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url) " +
-            w + " ORDER BY items.id LIMIT $limit OFFSET $offset"
+            w + " ORDER BY COALESCE(items.ord,items.id),items.id LIMIT $limit OFFSET $offset"
         val r = ArrayList<Row>(limit)
         readableDatabase.rawQuery(sql, args.toTypedArray()).use {
             while (it.moveToNext()) r.add(Row(it.getLong(0), it.getString(1) ?: "", it.getString(2) ?: "", it.getInt(3) != 0, it.getInt(4) != 0))

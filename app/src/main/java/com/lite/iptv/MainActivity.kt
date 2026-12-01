@@ -71,7 +71,11 @@ class MainActivity : AppCompatActivity() {
             px.setOnClickListener { showProxy { lbl() } }
             row.addView(px, row.indexOfChild(add) + 1)
         }
-        list.setOnItemClickListener { _, _, pos, _ -> showActions(sources[pos]) }
+        // Appui simple : ouvre la liste. Appui long (OK maintenu) : menu Ouvrir / Actualiser / Supprimer
+        list.setOnItemClickListener { _, _, pos, _ ->
+            startActivity(Intent(this, ChannelsActivity::class.java).putExtra("sid", sources[pos].id))
+        }
+        list.setOnItemLongClickListener { _, _, pos, _ -> showActions(sources[pos]); true }
         refresh()
 
         val epgStatus = findViewById<TextView>(R.id.epg_status)
