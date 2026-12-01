@@ -121,8 +121,10 @@ class ChannelsActivity : AppCompatActivity() {
             rows.add(GRow(all, special = true))
             rows.add(GRow(Db.FAV, special = true))
             rows.add(GRow(Db.HIDDEN, special = true))
-            for (g in names) if (g !in hid) rows.add(GRow(g))
-            for (g in names) if (g in hid) rows.add(GRow(g, hidden = true))
+            rows.add(GRow(Db.MOVIES, special = true))
+            rows.add(GRow(Db.SERIES_TAB, special = true))
+            for (g in names) if (g !in hid && !Db.isVod(g)) rows.add(GRow(g))
+            for (g in names) if (g in hid && !Db.isVod(g)) rows.add(GRow(g, hidden = true))
             favs = db.favUrls(sid)
             locked = db.lockedUrls(sid)
             ui.post {

@@ -21,6 +21,12 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 6) {
 
         /** Nom du groupe virtuel des chaînes masquées. */
         const val HIDDEN = "✕ Masquées"
+
+        /** Onglets Films et Séries (groupes créés par l'import Xtream : « Film | » et « Série | »). */
+        const val MOVIES = "🎬 Films"
+        const val SERIES_TAB = "📺 Séries"
+
+        fun isVod(g: String): Boolean = g.startsWith("Film | ") || g.startsWith("Série | ")
     }
 
     init { setWriteAheadLoggingEnabled(true) }
@@ -192,12 +198,19 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 6) {
             else -> {
                 sb.append("FROM items WHERE sid=? AND NOT EXISTS(SELECT 1 FROM hid h WHERE h.sid=items.sid AND h.url=items.url)")
                 args += sid.toString()
-                if (group != null) {
+                if (group == MOVIES) {
+                    sb.append(" AND grp LIKE ?")
+                    args += "Film | %"
+                } else if (group == SERIES_TAB) {
+                    sb.append(" AND grp LIKE ?")
+                    args += "Série | %"
+                } else if (group != null) {
                     sb.append(" AND grp=?")
                     args += group
                 } else {
                     sb.append(" AND grp NOT IN (SELECT grp FROM hgrp WHERE sid=?)")
                     args += sid.toString()
+                    sb.append(" AND grp NOT LIKE 'Film | %' AND grp NOT LIKE 'Série | %'")
                 }
             }
         }
