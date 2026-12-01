@@ -477,8 +477,9 @@ object Web {
             "/api/proxy" -> if (method == "GET") {
                 val c = Net.cfg()
                 json(out, 200, JSONObject().put("host", c.host).put("port", c.port).put("type", c.type)
-                    .put("user", c.user).put("hasPass", c.pass.isNotEmpty()).put("active", c.enabled))
+                    .put("user", c.user).put("hasPass", c.pass.isNotEmpty()).put("active", c.enabled).put("pinSet", Net.pinSet()))
             } else {
+                if (!Net.checkPin(body.optString("ppin"))) { err(out, 403, "Code PIN proxy incorrect"); return }
                 val h = body.optString("host").trim()
                 val p = body.optInt("port", 0)
                 val t = body.optString("type", "http").trim().lowercase()
@@ -495,7 +496,16 @@ object Web {
                 Net.save(Net.Cfg(h.isNotEmpty(), t, h, p, u, pass))
                 ok(out)
             }
+            "/api/proxy/pin" -> {
+                val nw = body.optString("new").trim()
+                if (nw.isNotEmpty() && !Regex("^[0-9]{4,8}$").matches(nw)) {
+                    err(out, 400, "Le code doit faire 4 à 8 chiffres"); return
+                }
+                if (!Net.setPin(body.optString("ppin"), nw)) err(out, 403, "Code PIN proxy incorrect")
+                else ok(out)
+            }
             "/api/proxy/clear" -> {
+                if (!Net.checkPin(body.optString("ppin"))) { err(out, 403, "Code PIN proxy incorrect"); return }
                 Net.save(Net.Cfg(false, "http", "", 0, "", ""))
                 ok(out)
             }

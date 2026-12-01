@@ -47,6 +47,39 @@ object Net {
         cached = null
     }
 
+    /** Code PIN proxy : stocké en SHA-256 + sel, jamais en clair. */
+    fun pinSet(): Boolean = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains("pinh")
+
+    private fun hashPin(pin: String, salt: String): String {
+        val d = java.security.MessageDigest.getInstance("SHA-256")
+        return d.digest((salt + ":" + pin).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    /** Vrai si aucun code n'est défini, ou si le code donné est correct. */
+    fun checkPin(pin: String): Boolean {
+        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val salt = p.getString("pins", null) ?: return true
+        val h = p.getString("pinh", null) ?: return true
+        return java.security.MessageDigest.isEqual(
+            hashPin(pin, salt).toByteArray(), h.toByteArray()
+        )
+    }
+
+    /** Définit (ou supprime si newPin est vide) le code. Faux si le code courant est incorrect. */
+    fun setPin(current: String, newPin: String): Boolean {
+        if (!checkPin(current)) return false
+        val e = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (newPin.isEmpty()) {
+            e.remove("pinh").remove("pins")
+        } else {
+            val salt = java.util.UUID.randomUUID().toString()
+            e.putString("pins", salt).putString("pinh", hashPin(newPin, salt))
+        }
+        e.apply()
+        return true
+    }
+
     /** Client HTTP partagé. Lève IllegalArgumentException si le proxy est activé mais incomplet. */
     fun client(): OkHttpClient {
         cached?.let { return it }

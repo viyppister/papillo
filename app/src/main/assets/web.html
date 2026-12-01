@@ -78,10 +78,15 @@ form.card{background:var(--sf);border-radius:12px;padding:14px;margin-top:16px;d
         <input id="px-port" placeholder="Port" inputmode="numeric">
         <input id="px-user" placeholder="Utilisateur (optionnel, pas SOCKS5)">
         <input id="px-pass" type="password" placeholder="Mot de passe (vide = inchangé)">
+        <input id="px-ppin" type="password" inputmode="numeric" placeholder="Code PIN proxy (si défini)">
         <div class="row" style="grid-column:1/-1">
           <button id="px-save" type="button">Enregistrer le proxy</button>
           <button class="sec" id="px-nopass" type="button">Effacer le mot de passe</button>
           <button class="dg" id="px-clear" type="button">Supprimer le proxy</button>
+        </div>
+        <div class="row" style="grid-column:1/-1">
+          <input id="px-newpin" type="password" inputmode="numeric" maxlength="8" placeholder="Nouveau code PIN (4 à 8 chiffres, vide = supprimer)">
+          <button class="sec" id="px-setpin" type="button">Définir le code PIN</button>
         </div>
       </div>
     </section>
@@ -324,13 +329,22 @@ $('#px-save').onclick=async()=>{
   const b={type:$('#px-type').value,host:$('#px-host').value.trim(),
     port:parseInt($('#px-port').value,10)||0,user:$('#px-user').value.trim()};
   const p=$('#px-pass').value; if(p) b.pass=p;
+  b.ppin=$('#px-ppin').value;
   if(await act('/api/proxy',b)){alert('Proxy enregistré');pxLoad()}
 };
 $('#px-nopass').onclick=async()=>{
-  if(await act('/api/proxy',{nopass:true,host:$('#px-host').value.trim(),
+  if(await act('/api/proxy',{ppin:$('#px-ppin').value,nopass:true,host:$('#px-host').value.trim(),
     port:parseInt($('#px-port').value,10)||0,type:$('#px-type').value,user:$('#px-user').value.trim()}))pxLoad()
 };
 $('#px-clear').onclick=async()=>{
-  if(confirm('Supprimer le proxy ? Tout le trafic repassera en direct.')&&await act('/api/proxy/clear',{}))pxLoad()
+  if(confirm('Supprimer le proxy ? Tout le trafic repassera en direct.')&&await act('/api/proxy/clear',{ppin:$('#px-ppin').value}))pxLoad()
+};
+$('#px-setpin').onclick=async()=>{
+  const n=$('#px-newpin').value.trim();
+  if(n&&!/^\d{4,8}$/.test(n)){alert('Le code doit faire 4 à 8 chiffres');return}
+  if(await act('/api/proxy/pin',{ppin:$('#px-ppin').value,new:n})){
+    alert(n?'Code PIN défini':'Code PIN supprimé');
+    $('#px-newpin').value='';$('#px-ppin').value='';pxLoad()
+  }
 };
 </script></body></html>

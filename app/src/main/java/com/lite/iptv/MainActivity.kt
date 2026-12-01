@@ -157,6 +157,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showProxy(after: () -> Unit = {}) {
+        if (!Net.pinSet()) { showProxyForm(after); return }
+        val input = EditText(this).apply {
+            hint = "Code PIN proxy"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Code PIN proxy")
+            .setView(input)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("OK") { _, _ ->
+                if (Net.checkPin(input.text.toString())) showProxyForm(after)
+                else Toast.makeText(this, "Code PIN incorrect", Toast.LENGTH_LONG).show()
+            }
+            .show()
+    }
+
+    private fun showProxyForm(after: () -> Unit = {}) {
         val c = Net.cfg()
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
