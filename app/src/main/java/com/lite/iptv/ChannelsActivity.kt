@@ -325,6 +325,7 @@ class ChannelsActivity : AppCompatActivity() {
                 .putExtra("sid", sid)
                 .putExtra("group", group)
                 .putExtra("query", query)
+                .putExtra("vod", Db.isVod(i.group))
                 .putExtra("pos", itemsA.data.indexOfFirst { x -> x === i })
         )
     }

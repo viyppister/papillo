@@ -538,6 +538,7 @@ object Web {
             .putExtra("logo", item.logo)
             .putExtra("sid", sid)
             .putExtra("query", "")
+            .putExtra("vod", Db.isVod(item.group))
             .putExtra("pos", db.positionOf(sid, id))
         app.startActivity(i)
         ok(out)
