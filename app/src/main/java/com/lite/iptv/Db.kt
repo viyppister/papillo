@@ -109,6 +109,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 6) {
     fun deleteSource(id: Long) {
         val d = writableDatabase
         d.delete("items", "sid=?", arrayOf(id.toString()))
+        d.delete("items", "sid=?", arrayOf((-id).toString()))
         d.delete("favs", "sid=?", arrayOf(id.toString()))
         d.delete("hid", "sid=?", arrayOf(id.toString()))
         d.delete("hgrp", "sid=?", arrayOf(id.toString()))
@@ -119,6 +120,23 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 6) {
     @Synchronized
     fun clearItems(sid: Long) {
         writableDatabase.delete("items", "sid=?", arrayOf(sid.toString()))
+    }
+
+    /**
+     * Bascule en une seule transaction : les anciennes chaînes de [sid] sont remplacées
+     * par celles de la zone temporaire [stage]. Si la transaction échoue, rien ne change.
+     */
+    @Synchronized
+    fun commitItems(sid: Long, stage: Long) {
+        val d = writableDatabase
+        d.beginTransaction()
+        try {
+            d.delete("items", "sid=?", arrayOf(sid.toString()))
+            d.execSQL("UPDATE items SET sid=? WHERE sid=?", arrayOf<Any>(sid, stage))
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
     }
 
     @Synchronized

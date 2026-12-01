@@ -35,9 +35,23 @@ object Importer {
         }
     }
 
+    /**
+     * Import atomique : les entrées sont écrites sous un identifiant temporaire négatif
+     * (invisible de l'interface). L'ancienne liste n'est remplacée qu'à la fin.
+     * En cas d'erreur (réseau, proxy, JSON invalide), la zone temporaire est vidée
+     * et l'ancienne liste reste affichée.
+     */
     fun load(ctx: Context, db: Db, s: Source, progress: (Int) -> Unit): Int {
-        db.clearItems(s.id)
-        return if (s.type == 0) m3u(ctx, db, s, progress) else xtream(ctx, db, s, progress)
+        val stage = s.copy(id = -s.id)
+        db.clearItems(stage.id)
+        val n = try {
+            if (s.type == 0) m3u(ctx, db, stage, progress) else xtream(ctx, db, stage, progress)
+        } catch (e: Throwable) {
+            db.clearItems(stage.id)
+            throw e
+        }
+        db.commitItems(s.id, stage.id)
+        return n
     }
 
     // ----------------------------------------------------------------- M3U
