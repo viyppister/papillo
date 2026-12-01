@@ -18,6 +18,14 @@
             android:layout_marginStart="14dp"
             android:text="papillo"
             android:textColor="@color/accent" android:textSize="34sp" android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/ver"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginBottom="4dp"
+            android:layout_gravity="bottom"
+            android:textColor="@color/muted" android:textSize="15sp" />
     </LinearLayout>
 
     <TextView

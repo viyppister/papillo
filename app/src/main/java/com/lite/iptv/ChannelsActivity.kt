@@ -54,7 +54,7 @@ class ChannelsActivity : AppCompatActivity() {
         groupsA = Adapter<GRow>(R.layout.row_group, { v, g ->
             (v as TextView).text = (if (g.hidden) "✕ " else "") + g.name
             v.alpha = if (g.hidden) 0.55f else 1f
-        }, { g -> if (!g.special) toggleGroup(g) }) { g ->
+        }, { g -> if (!g.special) groupMenu(g) }) { g ->
             group = if (g.name == all) null else g.name
             reload()
         }
@@ -134,6 +134,44 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
+    /** Appui long sur une catégorie : masquer / réafficher, ou supprimer définitivement. */
+    private fun groupMenu(g: GRow) {
+        val labels = arrayOf(
+            if (g.hidden) "Réafficher la catégorie" else "Masquer la catégorie",
+            "Supprimer définitivement"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(g.name)
+            .setItems(labels) { _, w -> if (w == 0) toggleGroup(g) else confirmDelete(g) }
+            .show()
+    }
+
+    private fun confirmDelete(g: GRow) {
+        io.execute {
+            val n = db.countGroup(sid, g.name)
+            ui.post {
+                AlertDialog.Builder(this)
+                    .setTitle("Supprimer « ${g.name} » ?")
+                    .setMessage("$n chaîne(s) seront retirées de cette liste.\n\nUn rafraîchissement de la liste les fera réapparaître.")
+                    .setNegativeButton("Annuler", null)
+                    .setPositiveButton("Supprimer") { _, _ -> doDelete(g.name) }
+                    .show()
+            }
+        }
+    }
+
+    private fun doDelete(name: String) {
+        io.execute {
+            db.deleteGroup(sid, name)
+            ui.post {
+                Toast.makeText(this, "« $name » supprimée", Toast.LENGTH_SHORT).show()
+                if (group == name) group = null
+                loadGroups()
+                reload()
+            }
+        }
+    }
+
     private fun toggleGroup(g: GRow) {
         io.execute {
             val now = db.toggleGroupHidden(sid, g.name)
@@ -163,6 +201,8 @@ class ChannelsActivity : AppCompatActivity() {
                 if (i.group.isNotEmpty()) {
                     labels.add("Masquer le groupe « ${i.group} »")
                     acts.add { hideGroupOf(i.group) }
+                    labels.add("Supprimer la catégorie « ${i.group} »")
+                    acts.add { confirmDelete(GRow(i.group)) }
                 }
                 if (query.isNotEmpty()) {
                     labels.add("Masquer toutes les chaînes de cette recherche")

@@ -316,6 +316,34 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 6) {
         return true
     }
 
+    @Synchronized
+    fun countGroup(sid: Long, grp: String): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM items WHERE sid=? AND grp=?", arrayOf(sid.toString(), grp)
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /**
+     * Supprime définitivement toutes les chaînes d'un groupe, avec leurs favoris,
+     * masquages et verrous. Un nouvel import de la liste les fera réapparaître.
+     */
+    @Synchronized
+    fun deleteGroup(sid: Long, grp: String) {
+        val d = writableDatabase
+        val sel = "sid=? AND url IN (SELECT url FROM items WHERE sid=? AND grp=?)"
+        val args = arrayOf(sid.toString(), sid.toString(), grp)
+        d.beginTransaction()
+        try {
+            d.delete("hid", sel, args)
+            d.delete("favs", sel, args)
+            try { d.delete("locks", sel, args) } catch (_: Exception) {}
+            d.delete("items", "sid=? AND grp=?", arrayOf(sid.toString(), grp))
+            d.delete("hgrp", "sid=? AND grp=?", arrayOf(sid.toString(), grp))
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+    }
+
     /** Déplace une chaîne d'un cran dans son groupe (échange d'ordre avec la voisine). */
     @Synchronized
     fun moveItem(sid: Long, id: Long, up: Boolean): Boolean {
