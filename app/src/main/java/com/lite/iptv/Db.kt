@@ -13,7 +13,7 @@ class Prog(val ch: String, val start: Long, val stop: Long, val title: String)
  * Chaînes, favoris et EPG stockés dans SQLite (disque) : la RAM reste constante.
  * Mode WAL activé : la lecture reste fluide pendant l'import de l'EPG.
  */
-class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 4) {
+class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 5) {
 
     companion object {
         /** Nom du groupe virtuel des favoris. */
@@ -32,6 +32,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 4) {
         createEpg(d)
         createFav(d)
         createHide(d)
+        createLock(d)
     }
 
     private fun createEpg(d: SQLiteDatabase) {
@@ -53,6 +54,11 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 4) {
         d.execSQL("CREATE INDEX IF NOT EXISTS idx_hgrp ON hgrp(sid,grp)")
     }
 
+    private fun createLock(d: SQLiteDatabase) {
+        d.execSQL("CREATE TABLE IF NOT EXISTS locks(sid INTEGER,url TEXT)")
+        d.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_locks ON locks(sid,url)")
+    }
+
     override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) {
             try { d.execSQL("ALTER TABLE items ADD COLUMN tvg TEXT DEFAULT ''") } catch (_: Exception) {}
@@ -60,9 +66,26 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 4) {
         }
         if (o < 3) createFav(d)
         if (o < 4) createHide(d)
+        if (o < 5) createLock(d)
     }
 
     // ------------------------------------------------------------ Sources / chaînes
+    @Synchronized
+    fun lockedUrls(sid: Long): HashSet<String> {
+        val r = HashSet<String>()
+        readableDatabase.rawQuery("SELECT url FROM locks WHERE sid=?", arrayOf(sid.toString())).use {
+            while (it.moveToNext()) r.add(it.getString(0))
+        }
+        return r
+    }
+
+    @Synchronized
+    fun setLocked(sid: Long, url: String, on: Boolean) {
+        val d = writableDatabase
+        if (on) d.execSQL("INSERT OR IGNORE INTO locks(sid,url) VALUES(?,?)", arrayOf<Any>(sid, url))
+        else d.delete("locks", "sid=? AND url=?", arrayOf(sid.toString(), url))
+    }
+
     @Synchronized
     fun sources(): List<Source> {
         val r = ArrayList<Source>()
@@ -88,6 +111,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "iptv.db", null, 4) {
         d.delete("favs", "sid=?", arrayOf(id.toString()))
         d.delete("hid", "sid=?", arrayOf(id.toString()))
         d.delete("hgrp", "sid=?", arrayOf(id.toString()))
+        d.delete("locks", "sid=?", arrayOf(id.toString()))
         d.delete("sources", "id=?", arrayOf(id.toString()))
     }
 

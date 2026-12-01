@@ -524,6 +524,7 @@ object Web {
         if (r == null) { err(out, 404, "Chaîne introuvable"); return }
         val sid = r.first
         val item = r.second
+        if (db.lockedUrls(sid).contains(item.url)) { err(out, 403, "Chaîne verrouillée par PIN : ouvrez-la sur la TV"); return }
         if (item.url.startsWith("series://")) { err(out, 400, "Série : ouvrez-la depuis la TV (liste des épisodes)"); return }
         val i = Intent(app, PlayerActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

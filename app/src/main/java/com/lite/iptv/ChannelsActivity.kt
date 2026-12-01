@@ -40,6 +40,7 @@ class ChannelsActivity : AppCompatActivity() {
     private val page = 200
     private val all = "★ Tout"
     @Volatile private var favs = HashSet<String>()
+    @Volatile private var locked = HashSet<String>()
     private lateinit var itemsA: Adapter<Item>
     private lateinit var groupsA: Adapter<GRow>
     private val searchRun = Runnable { reload() }
@@ -59,7 +60,7 @@ class ChannelsActivity : AppCompatActivity() {
         }
 
         itemsA = Adapter<Item>(R.layout.row_item, { v, i ->
-            v.findViewById<TextView>(R.id.name).text = (if (i.url in favs) "★ " else "") + i.name
+            v.findViewById<TextView>(R.id.name).text = (if (i.url in locked) "🔒 " else "") + (if (i.url in favs) "★ " else "") + i.name
             val img = v.findViewById<ImageView>(R.id.logo)
             if (i.logo.isNotEmpty()) {
                 img.load(i.logo) { size(96); placeholder(R.drawable.ic_placeholder); error(R.drawable.ic_placeholder) }
@@ -100,6 +101,7 @@ class ChannelsActivity : AppCompatActivity() {
         super.onResume()
         io.execute {
             favs = db.favUrls(sid)
+            locked = db.lockedUrls(sid)
             ui.post { itemsA.notifyDataSetChanged() }
         }
     }
@@ -122,6 +124,7 @@ class ChannelsActivity : AppCompatActivity() {
             for (g in names) if (g !in hid) rows.add(GRow(g))
             for (g in names) if (g in hid) rows.add(GRow(g, hidden = true))
             favs = db.favUrls(sid)
+            locked = db.lockedUrls(sid)
             ui.post {
                 groupsA.set(rows)
                 itemsA.notifyDataSetChanged()
@@ -150,6 +153,8 @@ class ChannelsActivity : AppCompatActivity() {
         } else {
             labels.add(if (i.url in favs) "Retirer des favoris" else "★ Ajouter aux favoris")
             acts.add { toggleFav(i) }
+            labels.add(if (i.url in locked) "Déverrouiller (retirer le PIN)" else "🔒 Verrouiller par PIN")
+            acts.add { toggleLock(i) }
             if (group != Db.FAV) {
                 labels.add("Masquer cette chaîne")
                 acts.add { hide(i) }
@@ -239,8 +244,72 @@ class ChannelsActivity : AppCompatActivity() {
         }
     }
 
+    // -------------------------------------------------------- Verrouillage PIN
+    private fun askPin(then: () -> Unit) {
+        val input = EditText(this).apply {
+            hint = "Code PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Code PIN")
+            .setView(input)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("OK") { _, _ ->
+                if (Net.checkPin(input.text.toString())) then()
+                else Toast.makeText(this, "Code PIN incorrect", Toast.LENGTH_LONG).show()
+            }
+            .show()
+    }
+
+    private fun askNewPin(then: () -> Unit) {
+        val input = EditText(this).apply {
+            hint = "Nouveau code (4 à 8 chiffres)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Créer un code PIN")
+            .setMessage("Ce code protège aussi le proxy.")
+            .setView(input)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Créer") { _, _ ->
+                val p = input.text.toString().trim()
+                if (!Regex("^[0-9]{4,8}$").matches(p)) {
+                    Toast.makeText(this, "Le code doit faire 4 à 8 chiffres", Toast.LENGTH_LONG).show()
+                } else {
+                    Net.setPin("", p)
+                    then()
+                }
+            }
+            .show()
+    }
+
+    private fun toggleLock(i: Item) {
+        val on = i.url !in locked
+        val act: () -> Unit = { doLock(i, on) }
+        if (on && !Net.pinSet()) askNewPin(act) else askPin(act)
+    }
+
+    private fun doLock(i: Item, on: Boolean) {
+        io.execute {
+            db.setLocked(sid, i.url, on)
+            locked = db.lockedUrls(sid)
+            ui.post {
+                Toast.makeText(this, if (on) "Chaîne verrouillée" else "Chaîne déverrouillée", Toast.LENGTH_SHORT).show()
+                val idx = itemsA.data.indexOfFirst { x -> x === i }
+                if (idx >= 0) itemsA.notifyItemChanged(idx)
+            }
+        }
+    }
+
     // ------------------------------------------------------------ Ouverture
     private fun open(i: Item) {
+        if (i.url in locked) { askPin { open0(i) }; return }
+        open0(i)
+    }
+
+    private fun open0(i: Item) {
         if (i.url.startsWith("series://")) {
             showEpisodes(i)
             return

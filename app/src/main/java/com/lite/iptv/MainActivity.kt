@@ -137,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         val url = p.getString("url", null) ?: return
         val sid = p.getLong("sid", 0)
         if (sources.none { it.id == sid }) return
+        if (db.lockedUrls(sid).contains(url)) return
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra("url", url)
