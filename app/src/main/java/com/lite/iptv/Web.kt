@@ -60,6 +60,11 @@ object Web {
     private val rnd = SecureRandom()
 
     fun pin(): String = pin
+
+    /** Version installée, lue depuis le paquet (rien à maintenir à la main). */
+    fun version(): String = try {
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "?"
+    } catch (_: Exception) { "?" }
     fun newPin(): String = (1000 + SecureRandom().nextInt(9000)).toString()
 
     fun ip(): String {
@@ -382,7 +387,7 @@ object Web {
             "/api/status" -> json(
                 out, 200, JSONObject()
                     .put("importing", importing).put("importMsg", importMsg)
-                    .put("epgRunning", Epg.running).put("epgMsg", epgMsg)
+                    .put("epgRunning", Epg.running).put("epgMsg", epgMsg).put("version", version())
             )
             "/api/sources" -> {
                 val a = JSONArray()

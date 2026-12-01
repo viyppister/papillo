@@ -48,6 +48,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         db = Db(this)
         list = findViewById(R.id.list)
+        try {
+            Toast.makeText(this, "Papillo v" + packageManager.getPackageInfo(packageName, 0).versionName, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {}
         status = findViewById(R.id.status)
         findViewById<Button>(R.id.btn_add).setOnClickListener { showAdd() }
         // Bouton Proxy à côté de « Ajouter une liste » (à styler plus tard)

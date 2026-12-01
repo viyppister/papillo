@@ -51,7 +51,7 @@ form.card{background:var(--sf);border-radius:12px;padding:14px;margin-top:16px;d
 <div id="app" hidden>
   <header><h1>&#129419; papillo</h1>
     <nav><button data-t="src">Listes</button><button class="sec" data-t="ch">Chaînes</button><button class="sec" data-t="epg">EPG</button><button class="sec" id="shot-go" type="button">📷 Capture TV</button></nav>
-    <span id="st" class="mu"></span></header>
+    <span id="st" class="mu"></span><span id="ver" class="mu"></span></header>
   <main>
     <section id="t-src">
       <table><thead><tr><th>Nom</th><th>Type</th><th>Source</th><th>Chaînes</th><th></th></tr></thead><tbody id="srcb"></tbody></table>
@@ -152,7 +152,8 @@ async function api(path,body){
 async function act(p,b){try{await api(p,b);return true}catch(e){alert(e.message);return false}}
 
 function showLogin(){$('#login').hidden=false;$('#app').hidden=true}
-function showApp(){$('#login').hidden=true;$('#app').hidden=false;loadSources();poll();pxLoad()}
+function showApp(){$('#login').hidden=true;$('#app').hidden=false;loadSources();poll();pxLoad();verLoad()}
+async function verLoad(){try{const s=await api('/api/status');$('#ver').textContent='v'+s.version}catch(e){}}
 
 $('#go').onclick=async()=>{
   try{const j=await api('/api/login',{pin:$('#pin').value});tok=j.token;sessionStorage.setItem('t',tok);$('#lerr').textContent='';showApp()}
